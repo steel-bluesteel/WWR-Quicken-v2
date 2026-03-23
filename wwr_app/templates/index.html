@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cash Flow Generator</title>
+    <link rel="stylesheet" href="/static/style.css?v=4.0">
+</head>
+<body>
+    <div class="app-shell">
+        <header class="app-bar">
+            <div class="app-bar-inner">
+                <div class="logo-box">
+                    {% if wwr_logo_url %}
+                    <img src="{{ wwr_logo_url }}" alt="WWR">
+                    {% else %}
+                    <span class="logo-fallback">WWR</span>
+                    {% endif %}
+                </div>
+                <div class="app-bar-content">
+                    <h1>Cash Flow Generator</h1>
+                    <p class="tagline">W.W. Reynolds · Monthly Reconciliation</p>
+                </div>
+                <span class="version-badge" id="version-badge">v—</span>
+            </div>
+        </header>
+
+        <main>
+            <div class="container">
+                <section class="card" id="config-section">
+                    <h2>
+                        <span class="step-num">1</span>
+                        Configuration Files
+                        <span class="badge" id="config-badge">Setup Required</span>
+                    </h2>
+                    <p class="section-desc">Upload prior month's completed workpaper, mapping, and balances. These persist between sessions. <strong>Your prior's projections (future months) are preserved exactly as-is—only the current month column is updated.</strong></p>
+
+                    <div class="file-grid">
+                        <div class="file-slot" id="slot-prior">
+                            <div class="file-label">Prior Workpaper <span class="file-hint">(projections preserved)</span></div>
+                            <div class="file-status" id="status-prior">Not uploaded</div>
+                            <input type="file" id="input-prior" accept=".xlsx" hidden>
+                            <button class="btn btn-sm" onclick="document.getElementById('input-prior').click()">
+                                Upload
+                            </button>
+                        </div>
+                        <div class="file-slot" id="slot-mapping">
+                            <div class="file-label">Category Mapping</div>
+                            <div class="file-status" id="status-mapping">Not uploaded</div>
+                            <input type="file" id="input-mapping" accept=".xlsx" hidden>
+                            <button class="btn btn-sm" onclick="document.getElementById('input-mapping').click()">
+                                Upload
+                            </button>
+                        </div>
+                        <div class="file-slot" id="slot-balances">
+                            <div class="file-label">Month-End Balances</div>
+                            <div class="file-status" id="status-balances">Not uploaded</div>
+                            <input type="file" id="input-balances" accept=".xlsx" hidden>
+                            <button class="btn btn-sm" onclick="document.getElementById('input-balances').click()">
+                                Upload
+                            </button>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="card" id="upload-section">
+                    <h2>
+                        <span class="step-num">2</span>
+                        Quicken Monthly Export
+                    </h2>
+                    <div class="drop-zone" id="drop-zone">
+                        <div class="drop-icon">&#8681;</div>
+                        <div class="drop-text">Drop your Quicken export here</div>
+                        <div class="drop-subtext">or click to browse (.xlsx)</div>
+                        <input type="file" id="input-quicken" accept=".xlsx,.csv" hidden>
+                    </div>
+                    <div class="detection-card hidden" id="detection-card">
+                        <div class="detection-row">
+                            <span class="detection-label">Detected Month:</span>
+                            <span class="detection-value" id="detected-month">—</span>
+                        </div>
+                        <div class="detection-row">
+                            <span class="detection-label">Transactions:</span>
+                            <span class="detection-value" id="detected-txns">—</span>
+                        </div>
+                        <div class="detection-row">
+                            <span class="detection-label">Opening Balance:</span>
+                            <span class="detection-value" id="detected-opening">—</span>
+                        </div>
+                        <div class="detection-row">
+                            <span class="detection-label">Closing Balance:</span>
+                            <span class="detection-value" id="detected-closing">—</span>
+                        </div>
+                        <div class="detection-row">
+                            <span class="detection-label">Total Inflows:</span>
+                            <span class="detection-value" id="detected-inflows">—</span>
+                        </div>
+                        <div class="detection-row">
+                            <span class="detection-label">Total Outflows:</span>
+                            <span class="detection-value" id="detected-outflows">—</span>
+                        </div>
+                        <div class="detection-row">
+                            <span class="detection-label">Net Total:</span>
+                            <span class="detection-value" id="detected-net">—</span>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="card" id="preflight-section">
+                    <h2>
+                        <span class="step-num">3</span>
+                        Pre-flight Check
+                    </h2>
+                    <div class="checklist" id="checklist">
+                        <div class="check-item" id="check-prior"><span class="check-icon">&#9744;</span> Prior workpaper</div>
+                        <div class="check-item" id="check-mapping"><span class="check-icon">&#9744;</span> Category mapping</div>
+                        <div class="check-item" id="check-balances"><span class="check-icon">&#9744;</span> Month-end balances</div>
+                        <div class="check-item" id="check-quicken"><span class="check-icon">&#9744;</span> Quicken export</div>
+                    </div>
+
+                    <div class="month-selector hidden" id="month-selector">
+                        <label>Target Month:</label>
+                        <select id="month-select">
+                            <option value="1">January</option><option value="2">February</option>
+                            <option value="3">March</option><option value="4">April</option>
+                            <option value="5">May</option><option value="6">June</option>
+                            <option value="7">July</option><option value="8">August</option>
+                            <option value="9">September</option><option value="10">October</option>
+                            <option value="11">November</option><option value="12">December</option>
+                        </select>
+                    </div>
+
+                    <button class="btn btn-primary btn-large" id="generate-btn" disabled onclick="generate()">
+                        Generate Report
+                    </button>
+                </section>
+
+                <section class="card hidden" id="results-section">
+                    <h2>
+                        <span class="step-num">4</span>
+                        Results
+                    </h2>
+
+                    <div class="progress-area" id="progress-area">
+                        <div class="progress-step" id="prog-parse">Reading Quicken export...</div>
+                        <div class="progress-step" id="prog-route">Routing transactions...</div>
+                        <div class="progress-step" id="prog-write">Writing Excel output...</div>
+                        <div class="progress-step" id="prog-validate">Running validation...</div>
+                    </div>
+
+                    <div class="validation-banner hidden" id="validation-banner"></div>
+
+                    <div class="reconciliation-card hidden" id="reconciliation-card">
+                        <h3>Transaction Reconciliation</h3>
+                        <table class="recon-table">
+                            <thead>
+                                <tr><th>Metric</th><th>Quicken File</th><th>Routed Output</th><th>Status</th></tr>
+                            </thead>
+                            <tbody id="recon-tbody"></tbody>
+                        </table>
+                        <div class="recon-errors hidden" id="recon-errors"></div>
+                    </div>
+
+                    <div class="stats-grid hidden" id="stats-grid">
+                        <div class="stat-card">
+                            <div class="stat-value" id="stat-routed">0</div>
+                            <div class="stat-label">Transactions Routed</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="stat-unmatched">0</div>
+                            <div class="stat-label">Unmatched</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="stat-inflows">$0</div>
+                            <div class="stat-label">RE Inflows</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-value" id="stat-outflows">$0</div>
+                            <div class="stat-label">RE Outflows</div>
+                        </div>
+                    </div>
+
+                    <div class="skipped-area hidden" id="skipped-area">
+                        <h3>Skipped Transactions</h3>
+                        <p class="section-desc">These transactions were excluded by design (e.g. internal transfers that net to zero). They do not affect routed totals.</p>
+                        <table class="unmatched-table" id="skipped-table">
+                            <thead>
+                                <tr><th>Date</th><th>Description</th><th>Category</th><th>Amount</th><th>Reason</th></tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+
+                    <div class="unmatched-area hidden" id="unmatched-area">
+                        <h3>Unmatched Transactions</h3>
+                        <p class="section-desc">These transactions couldn't be automatically routed. Review and update the mapping file if needed.</p>
+                        <table class="unmatched-table" id="unmatched-table">
+                            <thead>
+                                <tr><th>Date</th><th>Description</th><th>Category</th><th>Amount</th></tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+
+                    <div class="download-area hidden" id="download-area">
+                        <a class="btn btn-primary btn-large" id="download-btn" href="#">
+                            &#8615; Download Report
+                        </a>
+                    </div>
+                </section>
+            </div>
+        </main>
+
+        <footer class="app-footer">
+            <div class="footer-logo-wrap">
+                {% if bluesteel_logo_url %}
+                <img src="{{ bluesteel_logo_url }}" alt="BlueSteel">
+                {% else %}
+                <span class="footer-logo-fallback">BlueSteel</span>
+                {% endif %}
+            </div>
+            <div class="footer-brand">
+                <div class="footer-brand-text">BlueSteel</div>
+                <div class="footer-disclaimer">WWR Cash Flow Generator · W.W. Reynolds</div>
+            </div>
+        </footer>
+    </div>
+
+    <script src="/static/app.js?v=3.2"></script>
+</body>
+</html>

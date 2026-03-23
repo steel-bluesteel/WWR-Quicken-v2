@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+.env
+*.egg-info/
+.eggs/
+
+# IDE / Editor
+.cursor/
+.idea/
+*.swp
+*.swo
+
+# Project-specific
+uploads/
+outputs/
+config/state.json
+logs/
+*.xlsx
+
+# OS
+.DS_Store
+Thumbs.db

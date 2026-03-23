@@ -1,0 +1,258 @@
+"""
+Transaction Router
+Routes parsed Quicken transactions to the correct Excel destinations.
+
+The router categorizes transactions and assigns them to:
+- Inflows (by property ID → row in Inflows tab)
+- Outflows (by property ID → resolved dynamically by generator)
+- Summary line items (bank interest, taxes, etc.)
+- Unmatched (for human review)
+
+For outflows, the router stores both the mapping row number AND the property ID,
+so the generator can dynamically find the correct row in any template.
+"""
+import re
+
+# Special row markers for non-property outflows
+OUTFLOW_OTHER = 'OTHER'           # "Other:" row
+OUTFLOW_TAX_ESCROW = 'TAX_ESCROW' # "RE Tax accrual" row
+
+
+class TransactionRouter:
+    def __init__(self, mapping_engine):
+        self.mapping = mapping_engine
+        self.inflows = {}          # row_num -> {amount, sources:[]}
+        self.outflows = {}         # key -> {amount, sources:[], property_id:str}
+                                   # key is either a row_num or special marker string
+        self.summary = {
+            'bank_interest': {'amount': 0, 'sources': []},       # Row 15
+            'social_security': {'amount': 0, 'sources': []},     # Row 16
+            'vail_lizard_np': {'amount': 0, 'sources': []},      # Row 19
+            'income_taxes': {'amount': 0, 'sources': []},        # Row 25
+            'property_taxes': {'amount': 0, 'sources': []},      # Row 26
+            'investing_activities': {'amount': 0, 'sources': []},# Row 28
+            'gifts_donations': {'amount': 0, 'sources': []},     # Row 30
+            'unrealized_gains': {'amount': 0, 'sources': []},    # Row 31
+            'living_expenses': {'amount': 0, 'sources': []},     # Row 32
+        }
+        self.unmatched = []
+        self.skipped = []   # Internal transfers etc., with reason
+
+    def route_all(self, transactions):
+        for txn in transactions:
+            self._route_one(txn)
+
+    def _route_one(self, txn):
+        cat = txn['category']
+        desc = txn['description']
+        memo = txn['memo']
+        amount = txn['amount']
+        prop_id = txn['property_id']
+
+        source_info = f"{txn['date']}: {desc} ({cat}) ${amount:,.2f}"
+
+        # 1. SKIP internal transfers (bracket-enclosed categories)
+        if cat.startswith('['):
+            self.skipped.append({
+                'date': str(txn['date']) if txn.get('date') else '',
+                'description': desc,
+                'category': cat,
+                'amount': amount,
+                'reason': 'Internal transfer (excluded by design—nets to zero)',
+            })
+            return
+
+        # 2. PROPERTY DISTRIBUTIONS (Other Inc with property ID and positive amount)
+        # Fallback: try to extract property ID from description text if regex didn't find (XXXX)
+        if not prop_id and cat in ('Other Inc', 'Other Income (Business)'):
+            prop_id = self._fuzzy_match_property(desc)
+            if prop_id:
+                txn['property_id'] = prop_id
+
+        if prop_id and cat in ('Other Inc', 'Other Income (Business)'):
+            # Special case: Vail Lizard 2500
+            if prop_id == '2500' or (prop_id == '2425' and 'vail' in desc.lower()):
+                # Other Inc for 2500 goes to Inflows row 49
+                self._add_inflow(49, amount, source_info)
+                return
+
+            if amount >= 0:
+                row = self.mapping.find_inflow_row(prop_id)
+                if row:
+                    self._add_inflow(row, amount, source_info)
+                    return
+            else:
+                # Negative amount with property ID = contribution (outflow)
+                row = self.mapping.find_outflow_row(prop_id)
+                if row:
+                    self._add_outflow_by_pid(prop_id, row, amount, source_info)
+                    return
+
+        # 3. INTEREST INCOME
+        if 'Interest Inc' in cat:
+            if 'vail lizard 2500' in desc.lower():
+                # Vail Lizard 2500 interest -> Summary row 19 ONLY (not inflows)
+                self.summary['vail_lizard_np']['amount'] += amount
+                self.summary['vail_lizard_np']['sources'].append(source_info)
+                return
+            else:
+                # General interest -> Bank Interest (Summary Row 15)
+                self.summary['bank_interest']['amount'] += amount
+                self.summary['bank_interest']['sources'].append(source_info)
+                return
+
+        # 4. INTEREST AND DIVIDENDS (Other Inc without property ID)
+        if cat in ('Other Inc', 'Other Income (Business)') and not prop_id:
+            if 'interest and dividends' in desc.lower():
+                self.summary['bank_interest']['amount'] += amount
+                self.summary['bank_interest']['sources'].append(source_info)
+                return
+            if 'social security' in desc.lower():
+                self.summary['social_security']['amount'] += amount
+                self.summary['social_security']['sources'].append(source_info)
+                return
+            if 'vail lizard 2500' in desc.lower():
+                self.summary['vail_lizard_np']['amount'] += amount
+                self.summary['vail_lizard_np']['sources'].append(source_info)
+                return
+
+        # 5. MISC category - complex routing
+        if cat == 'Misc.' or cat == 'Misc. Expense (Business)':
+            if 'gain/loss on investments' in desc.lower():
+                self.summary['unrealized_gains']['amount'] += amount
+                self.summary['unrealized_gains']['sources'].append(source_info)
+                return
+            if 'tax escrow' in desc.lower():
+                if amount >= 0:
+                    self._add_inflow(48, amount, source_info)  # Inflows "Other:" row
+                else:
+                    self._add_outflow_special(OUTFLOW_TAX_ESCROW, amount, source_info)
+                return
+            # Everything else in Misc = living expenses / plug line
+            self.summary['living_expenses']['amount'] += amount
+            self.summary['living_expenses']['sources'].append(source_info)
+            return
+
+        # 6. TAX categories
+        if cat == 'Tax:Fed' or cat == 'Tax:State' or cat == 'Tax':
+            self.summary['income_taxes']['amount'] += amount
+            self.summary['income_taxes']['sources'].append(source_info)
+            return
+
+        if cat == 'Tax:Property Tax':
+            if 'tax escrow' in desc.lower():
+                # Tax Escrow: inflows to Inflows "Other:" row 48; outflows to Outflows "RE Tax accrual"
+                if amount >= 0:
+                    self._add_inflow(48, amount, source_info)
+                else:
+                    self._add_outflow_special(OUTFLOW_TAX_ESCROW, amount, source_info)
+                return
+            self.summary['property_taxes']['amount'] += amount
+            self.summary['property_taxes']['sources'].append(source_info)
+            return
+
+        # 7. BANK FEES
+        if 'Fees & Charges' in cat:
+            self.summary['investing_activities']['amount'] += amount
+            self.summary['investing_activities']['sources'].append(source_info)
+            return
+
+        # 8. LIVING EXPENSES catch-all
+        if cat in ('Bills & Utilities:Credit Card Payment', 'Home:Home Insurance',
+                   'Travel', 'Health & Fitness:Sports', 'Personal Care',
+                   'Personal Residence', 'Prof and Legal Fees', 'Cash & ATM'):
+            self.summary['living_expenses']['amount'] += amount
+            self.summary['living_expenses']['sources'].append(source_info)
+            return
+
+        # 9. GIFTS
+        if 'Gifts' in cat or 'Donation' in cat:
+            self.summary['gifts_donations']['amount'] += amount
+            self.summary['gifts_donations']['sources'].append(source_info)
+            return
+
+        # 10. Property ID with unrecognized category
+        if prop_id:
+            if amount >= 0:
+                row = self.mapping.find_inflow_row(prop_id)
+                if row:
+                    self._add_inflow(row, amount, source_info)
+                    return
+            else:
+                row = self.mapping.find_outflow_row(prop_id)
+                if row:
+                    self._add_outflow_by_pid(prop_id, row, amount, source_info)
+                    return
+
+        # UNMATCHED
+        self.unmatched.append({
+            'date': str(txn['date']),
+            'description': desc,
+            'category': cat,
+            'memo': memo,
+            'amount': amount,
+            'property_id': prop_id,
+            'source': source_info,
+        })
+
+    def _fuzzy_match_property(self, description):
+        """Try to match a property by name when no (XXXX) ID is present."""
+        desc_lower = description.lower().strip()
+        for pid, info in self.mapping.inflow_properties.items():
+            if not pid.isdigit():
+                continue
+            name = info['name'].lower()
+            if name and len(name) > 3 and name in desc_lower:
+                return pid
+        for pid, info in self.mapping.inflow_properties.items():
+            if not pid.isdigit():
+                continue
+            pattern = info.get('desc_pattern', '').lower()
+            if pattern and len(pattern) > 3 and pattern in desc_lower:
+                return pid
+        return None
+
+    def _add_inflow(self, row, amount, source):
+        if row not in self.inflows:
+            self.inflows[row] = {'amount': 0, 'sources': []}
+        self.inflows[row]['amount'] += amount
+        self.inflows[row]['sources'].append(source)
+
+    def _add_outflow_by_pid(self, property_id, mapping_row, amount, source):
+        """Add outflow for a property. Uses property_id as key for generator remapping."""
+        key = f'PID:{property_id}'
+        if key not in self.outflows:
+            self.outflows[key] = {'amount': 0, 'sources': [], 'property_id': property_id, 'mapping_row': mapping_row}
+        self.outflows[key]['amount'] += amount
+        self.outflows[key]['sources'].append(source)
+
+    def _add_outflow_special(self, marker, amount, source):
+        """Add outflow for a special row (Other, Tax Escrow, etc.)."""
+        if marker not in self.outflows:
+            self.outflows[marker] = {'amount': 0, 'sources': [], 'property_id': None, 'mapping_row': None}
+        self.outflows[marker]['amount'] += amount
+        self.outflows[marker]['sources'].append(source)
+
+    def get_results(self):
+        return {
+            'inflows': self.inflows,
+            'outflows': self.outflows,
+            'summary': self.summary,
+            'unmatched': self.unmatched,
+            'skipped': self.skipped,
+            'stats': {
+                'total_routed': sum(1 for _ in self._all_sources()),
+                'total_unmatched': len(self.unmatched),
+                'total_skipped': len(self.skipped),
+                'inflow_total': sum(v['amount'] for v in self.inflows.values()),
+                'outflow_total': sum(v['amount'] for v in self.outflows.values()),
+            }
+        }
+
+    def _all_sources(self):
+        for v in self.inflows.values():
+            yield from v['sources']
+        for v in self.outflows.values():
+            yield from v['sources']
+        for v in self.summary.values():
+            yield from v['sources']
