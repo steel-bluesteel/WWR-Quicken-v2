@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Add new property · Cash Flow Generator</title>
+    <link rel="stylesheet" href="/static/style.css?v=6.4">
+</head>
+<body data-page="add-property">
+    <div class="app-shell">
+        <header class="app-bar">
+            <div class="app-bar-inner">
+                <a href="/" class="btn btn-sm app-bar-back">← Cash Flow</a>
+                <div class="logo-box">
+                    {% if wwr_logo_url %}
+                    <img src="{{ wwr_logo_url }}" alt="WWR">
+                    {% else %}
+                    <span class="logo-fallback">WWR</span>
+                    {% endif %}
+                </div>
+                <div class="app-bar-content">
+                    <h1>Add new property</h1>
+                    <p class="tagline">New PID &rarr; updated workpaper &amp; mapping</p>
+                </div>
+                <span class="version-badge" id="version-badge">v—</span>
+            </div>
+        </header>
+
+        <main>
+            <div class="container">
+                <div id="apw-workflow">
+                    <section class="card apw-compact-card">
+                        <p class="section-desc apw-one-liner">Add a property ID so Quicken lines with <code>(XXXX)</code> route to the right workpaper rows.</p>
+                        <p class="section-desc apw-repair-hint hidden" id="apw-repair-hint">This property was removed from the category mapping file only. Submit below to re-add it using the standard workpaper row layout (same as <strong>Add new property</strong>).</p>
+                        <p class="section-desc apw-rerun-hint hidden" id="apw-rerun-hint">After you update workpaper &amp; mapping, you&rsquo;ll return to Cash Flow and <strong>Generate</strong> will run for the month you selected.</p>
+
+                        <form id="apw-form" class="property-form apw-form">
+                            <div class="apw-form-fields">
+                                <div class="property-field">
+                                    <label for="apw-property-id">Property ID</label>
+                                    <input type="text" id="apw-property-id" class="property-input" inputmode="numeric" maxlength="4" placeholder="e.g. 0102" autocomplete="off" required>
+                                </div>
+                                <div class="property-field property-field-grow">
+                                    <label for="apw-property-name">Display name</label>
+                                    <input type="text" id="apw-property-name" class="property-input" placeholder="Label on the workpaper" autocomplete="off" required>
+                                </div>
+                            </div>
+                            <div id="apw-gate" class="apw-inline-gate hidden">
+                                <p class="section-desc">Upload a <strong>current workpaper</strong> on <a href="/">Cash Flow</a> and a <strong>category mapping</strong> on <a href="/manage">Manage</a>, or use <strong>Change session files</strong> below.</p>
+                            </div>
+                            <div class="property-actions apw-submit-row">
+                                <button type="submit" class="btn btn-sm btn-primary apw-submit-btn" id="apw-submit">Update workpaper &amp; mapping</button>
+                            </div>
+                        </form>
+
+                        <div class="apw-status-bar" aria-live="polite">
+                            <span class="apw-status-bar-label">Session</span>
+                            <span class="apw-status-bar-files" id="apw-status-line">&mdash;</span>
+                        </div>
+
+                        <details class="apw-session-details">
+                            <summary class="apw-session-summary">Change session files</summary>
+                            <p class="section-desc muted apw-details-hint">Replace the workpaper or mapping this action starts from. Normally you set these on <a href="/">Cash Flow</a> (workpaper) and <a href="/manage">Manage</a> (mapping).</p>
+                            <ul class="apw-session-list">
+                                <li class="apw-session-row">
+                                    <span class="apw-label">Workpaper</span>
+                                    <div class="apw-session-row-main">
+                                        <span class="apw-value" id="apw-prior-line">&mdash;</span>
+                                        <input type="file" id="input-apw-prior" accept=".xlsx" hidden>
+                                        <button type="button" class="btn btn-sm" id="apw-change-prior">Upload…</button>
+                                    </div>
+                                </li>
+                                <li class="apw-session-row">
+                                    <span class="apw-label">Mapping</span>
+                                    <div class="apw-session-row-main">
+                                        <span class="apw-value" id="apw-mapping-line">&mdash;</span>
+                                        <input type="file" id="input-apw-mapping" accept=".xlsx" hidden>
+                                        <button type="button" class="btn btn-sm" id="apw-change-mapping">Upload…</button>
+                                    </div>
+                                </li>
+                            </ul>
+                        </details>
+                        <div id="apw-result" class="add-property-result hidden" role="status"></div>
+                    </section>
+                </div>
+
+                <section class="card apw-success hidden" id="apw-success">
+                    <h2 class="mapping-subsection-title">Done</h2>
+                    <div class="apw-success-explainer">
+                        <p class="section-desc"><strong>New workpaper</strong> &mdash; Inflows / Outflows rows and Summary links updated; this is now your session workpaper for generation.</p>
+                        <p class="section-desc"><strong>New category mapping</strong> &mdash; Property rows aligned to the workpaper for routing.</p>
+                    </div>
+                    <p class="section-desc apw-success-lead" id="apw-success-lead"></p>
+                    <p class="section-desc muted" id="apw-success-detail"></p>
+                    <p class="section-desc apw-session-updated"><strong>Session updated.</strong> You can run <strong>Generate</strong> on the main page.</p>
+                    <ul class="apw-success-files">
+                        <li>
+                            <span class="apw-label">Workpaper</span>
+                            <a class="apw-dl" id="apw-dl-prior" href="#">Download</a>
+                            <code class="apw-filename" id="apw-fn-prior"></code>
+                        </li>
+                        <li>
+                            <span class="apw-label">Mapping</span>
+                            <a class="apw-dl" id="apw-dl-mapping" href="#">Download</a>
+                            <code class="apw-filename" id="apw-fn-mapping"></code>
+                        </li>
+                    </ul>
+                    <p class="section-desc muted">Downloads are optional (SharePoint / records). This session already uses these files.</p>
+                    <a href="/" class="btn btn-sm btn-primary apw-back-main">Back to Cash Flow</a>
+                </section>
+            </div>
+        </main>
+
+        <footer class="app-footer">
+            <div class="footer-logo-wrap">
+                {% if bluesteel_logo_url %}
+                <img src="{{ bluesteel_logo_url }}" alt="BlueSteel">
+                {% else %}
+                <span class="footer-logo-fallback">BlueSteel</span>
+                {% endif %}
+            </div>
+            <div class="footer-brand">
+                <div class="footer-brand-text">BlueSteel</div>
+                <div class="footer-disclaimer">WWR Cash Flow Generator · W.W. Reynolds</div>
+            </div>
+        </footer>
+    </div>
+
+    <script src="/static/app.js?v=7.0"></script>
+</body>
+</html>

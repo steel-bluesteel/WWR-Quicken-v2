@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mapping &amp; setup · Cash Flow Generator</title>
+    <link rel="stylesheet" href="/static/style.css?v=6.9">
+</head>
+<body data-page="manage">
+    <div class="app-shell">
+        <header class="app-bar">
+            <div class="app-bar-inner">
+                <a href="/" class="btn btn-sm app-bar-back">← Back</a>
+                <div class="logo-box">
+                    {% if wwr_logo_url %}
+                    <img src="{{ wwr_logo_url }}" alt="WWR">
+                    {% else %}
+                    <span class="logo-fallback">WWR</span>
+                    {% endif %}
+                </div>
+                <div class="app-bar-content">
+                    <h1>Mapping &amp; file setup</h1>
+                    <p class="tagline">Category mapping, earlier files, and property overview</p>
+                </div>
+                <span class="version-badge" id="version-badge">v—</span>
+            </div>
+        </header>
+
+        <main>
+            <div class="container">
+                <section class="card manage-intro" id="manage-intro">
+                    <p class="section-desc manage-intro-lead">Upload and recover category mapping here. Use the sections below to add a property or review the overview. Your session is shared with the main workflow. <strong>Current workpaper</strong> is uploaded on the <a href="/">Cash Flow</a> page.</p>
+                </section>
+
+                <section class="card" id="mapping-upload-section">
+                    <h2 class="mapping-subsection-title">Category mapping</h2>
+                    <p class="section-desc">Active mapping file for this session (.xlsx).</p>
+                    <div class="file-grid file-grid--mapping-input">
+                        <div class="file-slot" id="slot-mapping">
+                            <div class="file-label" id="mapping-slot-label">Category mapping <span class="file-hint file-hint-version">App v{{ app_version }}</span> <span class="file-hint">(.xlsx)</span></div>
+                            <div class="file-status" id="status-mapping">Not uploaded</div>
+                            <input type="file" id="input-mapping" accept=".xlsx" hidden>
+                            <button class="btn btn-sm" type="button" onclick="document.getElementById('input-mapping').click()">
+                                Upload
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="mapping-recovery-block">
+                        <h3 class="mapping-subsection-title mapping-recovery-heading">Earlier checkpoints</h3>
+                        <p class="section-desc">When your session had both a <a href="/">current workpaper</a> and a mapping, the app keeps the last five <strong>checkpoints</strong>. Each row is titled <strong>Checkpoint #1</strong> (newest) through <strong>#5</strong> (oldest), with the <strong>App v…</strong> release that was current when that checkpoint was saved. The <strong>two oldest</strong> rows are <strong>Pinned</strong> (retained restore points); newer rows are <strong>Working</strong>. With only one checkpoint, it is <strong>Working</strong> until a second exists. Below the title: date, filenames, <strong>Restore mapping</strong>, and <strong>Download workpaper</strong>.</p>
+                        <ul class="snapshot-list" id="snapshot-list"></ul>
+                        <p class="section-desc muted hidden" id="snapshot-empty">No checkpoints yet. Upload a current workpaper on the Cash Flow page and a category mapping here (or complete Add new property) to create one.</p>
+                    </div>
+                </section>
+
+                <section class="card" id="add-property-section">
+                    <h2 class="mapping-subsection-title">Add new property</h2>
+                    <p class="section-desc">Adding a property now uses a dedicated wizard on its own page (session current workpaper + mapping, versioned outputs, automatic session update).</p>
+                    <a href="/add-property" class="btn btn-sm btn-primary">Open Add new property</a>
+                </section>
+
+                <details class="card mapping-subsection--last hub-section-details" id="property-hub-section">
+                    <summary class="hub-section-summary">
+                        <span class="hub-section-summary-title">Property &amp; mapping overview</span>
+                    </summary>
+                    <div class="hub-section-body">
+                        <p class="section-desc">Merged view of workpaper rows, category-mapping targets, and property IDs seen in the current Quicken file (if uploaded). Row mismatches are highlighted.</p>
+                        <div class="hub-toolbar">
+                            <button type="button" class="btn btn-sm" id="hub-refresh-btn" onclick="loadPropertyHub()">Refresh overview</button>
+                            <span class="hub-toolbar-hint hidden" id="hub-status-msg"></span>
+                        </div>
+                        <div id="hub-validation" class="hub-validation hidden"></div>
+                        <div id="hub-pid-alert" class="hub-pid-alert hidden"></div>
+                        <div class="hub-table-scroll">
+                            <table class="hub-table" id="hub-properties-table">
+                                <thead>
+                                    <tr>
+                                        <th>PID</th>
+                                        <th>Workpaper Inflow</th>
+                                        <th>Map Inflow row</th>
+                                        <th>Workpaper Outflow</th>
+                                        <th>Map Outflow row</th>
+                                        <th>Quicken</th>
+                                        <th>Flags</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="hub-properties-tbody"></tbody>
+                            </table>
+                        </div>
+                        <details class="hub-details">
+                            <summary>Category routing rules (preview)</summary>
+                            <div class="hub-preview" id="hub-category-preview"></div>
+                        </details>
+                        <details class="hub-details">
+                            <summary>Account mapping (preview)</summary>
+                            <div class="hub-preview" id="hub-account-preview"></div>
+                        </details>
+                    </div>
+                </details>
+            </div>
+        </main>
+
+        <footer class="app-footer">
+            <div class="footer-logo-wrap">
+                {% if bluesteel_logo_url %}
+                <img src="{{ bluesteel_logo_url }}" alt="BlueSteel">
+                {% else %}
+                <span class="footer-logo-fallback">BlueSteel</span>
+                {% endif %}
+            </div>
+            <div class="footer-brand">
+                <div class="footer-brand-text">BlueSteel</div>
+                <div class="footer-disclaimer">WWR Cash Flow Generator · W.W. Reynolds</div>
+            </div>
+        </footer>
+    </div>
+
+    <script src="/static/app.js?v=7.0"></script>
+</body>
+</html>

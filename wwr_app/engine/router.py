@@ -13,14 +13,23 @@ so the generator can dynamically find the correct row in any template.
 """
 import re
 
+from wwr_app.engine.workpaper_layout import coerce_property_id
+
 # Special row markers for non-property outflows
 OUTFLOW_OTHER = 'OTHER'           # "Other:" row
 OUTFLOW_TAX_ESCROW = 'TAX_ESCROW' # "RE Tax accrual" row
 
 
 class TransactionRouter:
-    def __init__(self, mapping_engine):
+    def __init__(self, mapping_engine, workpaper_property_ids=None):
+        """
+        mapping_engine: MappingEngine
+        workpaper_property_ids: optional {'inflow': set[str], 'outflow': set[str]} of normalized 4-digit IDs
+            present in column A of the prior workpaper. When set, transactions that map by property ID but
+            lack that ID on the workpaper are sent to unmatched with fix instructions.
+        """
         self.mapping = mapping_engine
+        self._wp_property_ids = workpaper_property_ids
         self.inflows = {}          # row_num -> {amount, sources:[]}
         self.outflows = {}         # key -> {amount, sources:[], property_id:str}
                                    # key is either a row_num or special marker string
@@ -37,19 +46,113 @@ class TransactionRouter:
         }
         self.unmatched = []
         self.skipped = []   # Internal transfers etc., with reason
+        self.warnings = []  # Routed but flagged (e.g. missing category)
+
+    def _workpaper_has_property(self, property_id, flow_kind):
+        if not self._wp_property_ids:
+            return True
+        n = coerce_property_id(property_id)
+        if not n:
+            return True
+        return n in self._wp_property_ids.get(flow_kind, set())
+
+    def _mapping_info_for_pid(self, property_id, flow_kind):
+        bucket = self.mapping.inflow_properties if flow_kind == 'inflow' else self.mapping.outflow_properties
+        if property_id in bucket:
+            return bucket[property_id]
+        n = coerce_property_id(property_id)
+        if n and n in bucket:
+            return bucket[n]
+        if n:
+            for k, v in bucket.items():
+                if k.isdigit() and coerce_property_id(k) == n:
+                    return v
+        return {}
+
+    def _unmatched_workpaper_row(self, txn, flow_kind, mapping_row):
+        tab_label = 'Inflows' if flow_kind == 'inflow' else 'Outflows'
+        pid = txn.get('property_id')
+        norm = coerce_property_id(pid) or str(pid or '')
+        info = self._mapping_info_for_pid(pid, flow_kind)
+        name = (info.get('name') or '').strip()
+        row_disp = mapping_row if mapping_row is not None else info.get('row', '?')
+        example = f'{name} ({norm})' if name else f'Description ({norm})'
+        cat = txn.get('category', '') or ''
+        desc = txn.get('description', '') or ''
+        memo = txn.get('memo', '') or ''
+        amount = txn.get('amount', 0)
+        source_info = f"{txn['date']}: {desc} ({cat}) ${amount:,.2f}"
+        self.unmatched.append({
+            'date': str(txn['date']),
+            'description': desc,
+            'category': cat,
+            'memo': memo,
+            'amount': amount,
+            'property_id': pid,
+            'source': source_info,
+            'reason': '',
+            'unmatched_code': 'workpaper_row_missing',
+            'workpaper_fix': {
+                'flow_kind': flow_kind,
+                'tab_label': tab_label,
+                'excel_row': row_disp,
+                'property_id': norm,
+                'property_name': name,
+                'column_a_example': example,
+            },
+        })
 
     def route_all(self, transactions):
         for txn in transactions:
             self._route_one(txn)
 
     def _route_one(self, txn):
-        cat = txn['category']
-        desc = txn['description']
-        memo = txn['memo']
-        amount = txn['amount']
-        prop_id = txn['property_id']
+        cat = txn.get('category', '') or ''
+        desc = txn.get('description', '') or ''
+        memo = txn.get('memo', '') or ''
+        amount = txn.get('amount', 0)
+        prop_id = txn.get('property_id')
 
         source_info = f"{txn['date']}: {desc} ({cat}) ${amount:,.2f}"
+
+        # 0. MISSING CATEGORY — try to route by property ID and flag regardless
+        if not cat or cat == 'nan':
+            # Attempt fuzzy property match from description
+            if not prop_id:
+                prop_id = self._fuzzy_match_property(desc)
+                if prop_id:
+                    txn['property_id'] = prop_id
+            if prop_id:
+                if amount >= 0:
+                    row = self.mapping.find_inflow_row(prop_id)
+                    if row:
+                        if not self._workpaper_has_property(prop_id, 'inflow'):
+                            self._unmatched_workpaper_row(txn, 'inflow', row)
+                            return
+                        self._add_inflow(row, amount, source_info)
+                        self._flag_missing_category(txn, 'Routed by property ID but category is missing in Quicken export')
+                        return
+                else:
+                    row = self.mapping.find_outflow_row(prop_id)
+                    if row:
+                        if not self._workpaper_has_property(prop_id, 'outflow'):
+                            self._unmatched_workpaper_row(txn, 'outflow', row)
+                            return
+                        self._add_outflow_by_pid(prop_id, row, amount, source_info)
+                        self._flag_missing_category(txn, 'Routed by property ID but category is missing in Quicken export')
+                        return
+            # Could not route — send to unmatched
+            self.unmatched.append({
+                'date': str(txn['date']),
+                'description': desc,
+                'category': cat,
+                'memo': memo,
+                'amount': amount,
+                'property_id': prop_id,
+                'source': source_info,
+                'reason': 'Missing category in Quicken export and no property ID to fall back on',
+            })
+            return
 
         # 1. SKIP internal transfers (bracket-enclosed categories)
         if cat.startswith('['):
@@ -79,12 +182,18 @@ class TransactionRouter:
             if amount >= 0:
                 row = self.mapping.find_inflow_row(prop_id)
                 if row:
+                    if not self._workpaper_has_property(prop_id, 'inflow'):
+                        self._unmatched_workpaper_row(txn, 'inflow', row)
+                        return
                     self._add_inflow(row, amount, source_info)
                     return
             else:
                 # Negative amount with property ID = contribution (outflow)
                 row = self.mapping.find_outflow_row(prop_id)
                 if row:
+                    if not self._workpaper_has_property(prop_id, 'outflow'):
+                        self._unmatched_workpaper_row(txn, 'outflow', row)
+                        return
                     self._add_outflow_by_pid(prop_id, row, amount, source_info)
                     return
 
@@ -176,15 +285,26 @@ class TransactionRouter:
             if amount >= 0:
                 row = self.mapping.find_inflow_row(prop_id)
                 if row:
+                    if not self._workpaper_has_property(prop_id, 'inflow'):
+                        self._unmatched_workpaper_row(txn, 'inflow', row)
+                        return
                     self._add_inflow(row, amount, source_info)
                     return
             else:
                 row = self.mapping.find_outflow_row(prop_id)
                 if row:
+                    if not self._workpaper_has_property(prop_id, 'outflow'):
+                        self._unmatched_workpaper_row(txn, 'outflow', row)
+                        return
                     self._add_outflow_by_pid(prop_id, row, amount, source_info)
                     return
 
         # UNMATCHED
+        reason = 'No routing rule matched'
+        if not memo:
+            reason = 'Missing memo in Quicken export'
+        elif not prop_id and cat in ('Other Inc', 'Other Income (Business)'):
+            reason = f"Category '{cat}' but no property ID found in description"
         self.unmatched.append({
             'date': str(txn['date']),
             'description': desc,
@@ -193,6 +313,7 @@ class TransactionRouter:
             'amount': amount,
             'property_id': prop_id,
             'source': source_info,
+            'reason': reason,
         })
 
     def _fuzzy_match_property(self, description):
@@ -211,6 +332,18 @@ class TransactionRouter:
             if pattern and len(pattern) > 3 and pattern in desc_lower:
                 return pid
         return None
+
+    def _flag_missing_category(self, txn, reason):
+        """Record a warning for a transaction that was routed despite missing data."""
+        self.warnings.append({
+            'date': str(txn.get('date', '')),
+            'description': txn.get('description', ''),
+            'category': txn.get('category', ''),
+            'memo': txn.get('memo', ''),
+            'amount': txn.get('amount', 0),
+            'property_id': txn.get('property_id'),
+            'reason': reason,
+        })
 
     def _add_inflow(self, row, amount, source):
         if row not in self.inflows:
@@ -240,10 +373,12 @@ class TransactionRouter:
             'summary': self.summary,
             'unmatched': self.unmatched,
             'skipped': self.skipped,
+            'warnings': self.warnings,
             'stats': {
                 'total_routed': sum(1 for _ in self._all_sources()),
                 'total_unmatched': len(self.unmatched),
                 'total_skipped': len(self.skipped),
+                'total_warnings': len(self.warnings),
                 'inflow_total': sum(v['amount'] for v in self.inflows.values()),
                 'outflow_total': sum(v['amount'] for v in self.outflows.values()),
             }

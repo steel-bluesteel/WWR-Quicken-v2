@@ -10,6 +10,17 @@ from openpyxl.comments import Comment
 from openpyxl.utils import get_column_letter
 import pandas as pd
 
+from wwr_app.engine.workpaper_layout import apply_workpaper_typo_fixes, scan_tab_rows
+
+
+def _clear_cell_value_and_note(cell):
+    """Clear cell value and threaded comment/annotation (stale source notes or tags linger otherwise)."""
+    cell.value = None
+    try:
+        cell.comment = None
+    except (AttributeError, TypeError):
+        pass
+
 
 MONTH_COLS_SUMMARY = {1:'B',2:'C',3:'D',4:'E',5:'F',6:'G',7:'H',8:'I',9:'J',10:'K',11:'L',12:'M'}
 MONTH_COLS_DETAIL = {1:'C',2:'D',3:'E',4:'F',5:'G',6:'H',7:'I',8:'J',9:'K',10:'L',11:'M',12:'N'}
@@ -55,29 +66,13 @@ class ReportGenerator:
         self.month_names = {1:'January',2:'February',3:'March',4:'April',5:'May',6:'June',
                            7:'July',8:'August',9:'September',10:'October',11:'November',12:'December'}
 
-        # Fix known typos (may exist in prior workpapers)
-        self._fix_typos()
+        apply_workpaper_typo_fixes(self.wb)
 
         # Build dynamic row maps from workpaper
-        self._inflow_row_map = self._scan_tab_rows('Inflows')
-        self._outflow_row_map = self._scan_tab_rows('Outflows')
+        self._inflow_row_map = scan_tab_rows(self.wb, 'Inflows')
+        self._outflow_row_map = scan_tab_rows(self.wb, 'Outflows')
         self._summary_row_map = self._scan_summary_rows()
         self._summary_tab_name = self._find_summary_tab()
-
-    def _fix_typos(self):
-        """Fix known typos inherited from prior workpapers."""
-        TYPO_FIXES = {'Yey-Tree': 'Yew-Tree'}
-        for tab_name in ['Inflows', 'Outflows']:
-            if tab_name not in self.wb.sheetnames:
-                continue
-            ws = self.wb[tab_name]
-            for row in range(1, ws.max_row + 1):
-                for col in [1, 2]:
-                    val = ws.cell(row, col).value
-                    if val and isinstance(val, str):
-                        for typo, fix in TYPO_FIXES.items():
-                            if typo in val:
-                                ws.cell(row, col).value = val.replace(typo, fix)
 
     def _find_summary_tab(self):
         """Find the Summary by Month tab (e.g. '2025 Summary by Month')."""
@@ -104,72 +99,6 @@ class ReportGenerator:
                     result[key] = r
                     break
 
-        return result
-
-    def _scan_tab_rows(self, tab_name):
-        """Scan column A of a tab and build a map of property_id -> row.
-        Also finds special rows: 'other', 'total', 'tax_accrual', 'vail_2500'."""
-        if tab_name not in self.wb.sheetnames:
-            return {'properties': {}, 'other_row': None, 'total_row': 52, 'tax_accrual_row': None,
-                    'vail_2500_row': None, 'first_data_row': 7, 'last_data_row': None}
-
-        ws = self.wb[tab_name]
-        result = {
-            'properties': {},
-            'other_row': None,
-            'total_row': None,
-            'tax_accrual_row': None,
-            'vail_2500_row': None,
-            'first_data_row': None,
-            'last_data_row': None,
-        }
-
-        for r in range(5, 60):
-            a_val = str(ws[f'A{r}'].value or '').strip()
-            b_val = str(ws[f'B{r}'].value or '').strip()
-            combined = f'{a_val} {b_val}'.lower()
-
-            if not a_val and not b_val:
-                continue
-
-            if a_val.lower().startswith('other'):
-                result['other_row'] = r
-                continue
-
-            if 'total' in combined:
-                result['total_row'] = r
-                break
-            for check_col in ['O', 'C']:
-                cell = ws[f'{check_col}{r}']
-                if isinstance(cell.value, str) and '=SUM(' in cell.value.upper():
-                    formula = cell.value.upper()
-                    if f'{check_col.upper()}7' in formula or f'{check_col.upper()}8' in formula:
-                        result['total_row'] = r
-                        break
-            if result['total_row']:
-                break
-
-            if 'tax accrual' in combined or 'tax escrow' in combined:
-                result['tax_accrual_row'] = r
-                continue
-
-            if 'vail' in combined and '2500' in combined:
-                result['vail_2500_row'] = r
-                continue
-
-            if ':' in a_val and not any(c.isdigit() for c in a_val):
-                continue
-
-            ids = re.findall(r'\d{4}', a_val)
-            for pid in ids:
-                result['properties'][pid] = r
-                if result['first_data_row'] is None:
-                    result['first_data_row'] = r
-                result['last_data_row'] = r
-
-        # Fallbacks
-        result['total_row'] = result['total_row'] or (52 if tab_name == 'Inflows' else 53)
-        result['first_data_row'] = result['first_data_row'] or 7
         return result
 
     def populate(self, router_results, balances, quicken_df, mapping=None, prev_balances=None):
@@ -202,7 +131,7 @@ class ReportGenerator:
         first = rmap['first_data_row'] or 7
         total = rmap.get('total_row') or 52
         for r in range(first, total):
-            ws[f'{col}{r}'] = None
+            _clear_cell_value_and_note(ws[f'{col}{r}'])
 
         other_row = rmap.get('other_row')
         vail_row = rmap.get('vail_2500_row')
@@ -220,11 +149,21 @@ class ReportGenerator:
                 if len(data['sources']) > 10:
                     comment_text += f"\n... and {len(data['sources'])-10} more"
                 cell.comment = Comment(comment_text, "WWR Automation")
+            else:
+                try:
+                    cell.comment = None
+                except (AttributeError, TypeError):
+                    pass
 
         total_row = rmap['total_row'] or 52
         first = rmap.get('first_data_row') or 7
         last = total_row - 1
-        ws[f'{col}{total_row}'] = f'=SUM({col}{first}:{col}{last})'
+        tcell = ws[f'{col}{total_row}']
+        try:
+            tcell.comment = None
+        except (AttributeError, TypeError):
+            pass
+        tcell.value = f'=SUM({col}{first}:{col}{last})'
 
     def _populate_outflows(self, outflows, col):
         from wwr_app.engine.router import OUTFLOW_OTHER, OUTFLOW_TAX_ESCROW
@@ -238,7 +177,7 @@ class ReportGenerator:
         first = rmap['first_data_row'] or 7
         total = rmap.get('total_row') or 53
         for r in range(first, total):
-            ws[f'{col}{r}'] = None
+            _clear_cell_value_and_note(ws[f'{col}{r}'])
 
         for key, data in outflows.items():
             actual_row = None
@@ -261,13 +200,23 @@ class ReportGenerator:
             if data['sources']:
                 comment_text = f"Sources ({len(data['sources'])}):\n" + "\n".join(data['sources'][:10])
                 cell.comment = Comment(comment_text, "WWR Automation")
+            else:
+                try:
+                    cell.comment = None
+                except (AttributeError, TypeError):
+                    pass
 
         total_row = rmap.get('total_row')
         if not total_row:
             candidates = [rmap['other_row'], rmap.get('vail_2500_row'), rmap['last_data_row']]
             last = max([c for c in candidates if c is not None], default=52)
             total_row = last + 1
-        ws[f'{col}{total_row}'] = f'=SUM({col}6:{col}{total_row-1})'
+        tcell = ws[f'{col}{total_row}']
+        try:
+            tcell.comment = None
+        except (AttributeError, TypeError):
+            pass
+        tcell.value = f'=SUM({col}6:{col}{total_row-1})'
         self._outflow_total_row = total_row
 
     def _populate_summary(self, inflows, outflows, summary_data, col):
@@ -291,12 +240,19 @@ class ReportGenerator:
         # Summary line items (use label-scanned rows)
         for key, row_num in rmap.items():
             data = summary_data.get(key, {'amount': 0, 'sources': []})
+            cell = ws[f'{col}{row_num}']
             if data['amount'] != 0:
-                cell = ws[f'{col}{row_num}']
                 cell.value = data['amount']
                 if data['sources']:
                     comment_text = f"Sources ({len(data['sources'])}):\n" + "\n".join(data['sources'][:10])
                     cell.comment = Comment(comment_text, "WWR Automation")
+                else:
+                    try:
+                        cell.comment = None
+                    except (AttributeError, TypeError):
+                        pass
+            else:
+                _clear_cell_value_and_note(cell)
 
         # Row 21: Total Inflows
         ws[f'{col}21'] = f'=SUM({col}10:{col}20)'

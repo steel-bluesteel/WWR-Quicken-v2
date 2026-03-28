@@ -4,9 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Cash Flow Generator</title>
-    <link rel="stylesheet" href="/static/style.css?v=4.0">
+    <link rel="stylesheet" href="/static/style.css?v=6.7">
 </head>
-<body>
+<body data-page="main">
     <div class="app-shell">
         <header class="app-bar">
             <div class="app-bar-inner">
@@ -30,27 +30,25 @@
                 <section class="card" id="config-section">
                     <h2>
                         <span class="step-num">1</span>
-                        Configuration Files
+                        Workpaper &amp; balances
                         <span class="badge" id="config-badge">Setup Required</span>
                     </h2>
-                    <p class="section-desc">Upload prior month's completed workpaper, mapping, and balances. These persist between sessions. <strong>Your prior's projections (future months) are preserved exactly as-is—only the current month column is updated.</strong></p>
+                    <p class="section-desc">Upload the prior month&rsquo;s completed workpaper and month-end balances. These persist between sessions. <strong>Your prior&rsquo;s projections (future months) are preserved exactly as-is—only the current month column is updated.</strong> Use <strong>Manage</strong> for the category mapping file and related tools.</p>
 
-                    <div class="file-grid">
+                    <div class="file-grid file-grid--two">
                         <div class="file-slot" id="slot-prior">
                             <div class="file-label">Prior Workpaper <span class="file-hint">(projections preserved)</span></div>
                             <div class="file-status" id="status-prior">Not uploaded</div>
                             <input type="file" id="input-prior" accept=".xlsx" hidden>
-                            <button class="btn btn-sm" onclick="document.getElementById('input-prior').click()">
-                                Upload
-                            </button>
-                        </div>
-                        <div class="file-slot" id="slot-mapping">
-                            <div class="file-label">Category Mapping</div>
-                            <div class="file-status" id="status-mapping">Not uploaded</div>
-                            <input type="file" id="input-mapping" accept=".xlsx" hidden>
-                            <button class="btn btn-sm" onclick="document.getElementById('input-mapping').click()">
-                                Upload
-                            </button>
+                            <div class="file-slot-btn-row">
+                                <button type="button" class="btn btn-sm" onclick="document.getElementById('input-prior').click()">
+                                    Upload
+                                </button>
+                            </div>
+                            <div class="file-slot-prior-output hidden" id="prior-last-output-wrap">
+                                <button type="button" class="btn btn-sm" id="btn-use-last-output">Use latest output</button>
+                                <code class="file-slot-prior-output-name" id="prior-last-output-name"></code>
+                            </div>
                         </div>
                         <div class="file-slot" id="slot-balances">
                             <div class="file-label">Month-End Balances</div>
@@ -59,6 +57,25 @@
                             <button class="btn btn-sm" onclick="document.getElementById('input-balances').click()">
                                 Upload
                             </button>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="card card-manage-cta" id="mapping-manage-cta" aria-label="Category mapping">
+                    <div class="manage-cta-inner">
+                        <div class="manage-cta-copy">
+                            <h2 class="manage-cta-heading">
+                                Category mapping
+                                <span class="manage-cta-checkpoint file-hint file-hint-version" id="mapping-checkpoint-heading" aria-live="polite"></span>
+                            </h2>
+                            <p class="section-desc manage-cta-desc">
+                                Upload the mapping workbook, review properties, and recover checkpoints.
+                                <span class="manage-cta-status" id="mapping-manage-status"></span>
+                            </p>
+                        </div>
+                        <div class="manage-cta-actions">
+                            <a href="/manage" class="btn btn-sm btn-primary manage-cta-btn">Manage</a>
+                            <a href="/add-property" class="btn btn-sm manage-cta-btn manage-cta-btn-secondary">Add new property</a>
                         </div>
                     </div>
                 </section>
@@ -130,6 +147,11 @@
                         </select>
                     </div>
 
+                    <label class="force-generate-option hidden" id="force-generate-wrap">
+                        <input type="checkbox" id="force-generate" />
+                        <span>Generate despite pre-flight errors (missing tabs, mapping issues, or property ID / mapping mismatches)</span>
+                    </label>
+
                     <button class="btn btn-primary btn-large" id="generate-btn" disabled onclick="generate()">
                         Generate Report
                     </button>
@@ -150,38 +172,55 @@
 
                     <div class="validation-banner hidden" id="validation-banner"></div>
 
-                    <div class="reconciliation-card hidden" id="reconciliation-card">
-                        <h3>Transaction Reconciliation</h3>
-                        <table class="recon-table">
+                    <div class="stats-block hidden" id="stats-grid">
+                        <h3 class="results-stats-heading">Transactions</h3>
+                        <div class="stats-grid-row stats-grid-row-triple">
+                            <div class="stat-card" id="stat-card-routed-success">
+                                <div class="stat-value" id="stat-routed-success">0</div>
+                                <div class="stat-label">Routed successfully</div>
+                            </div>
+                            <div class="stat-card" id="stat-card-routed-warnings">
+                                <div class="stat-value" id="stat-routed-warnings">0</div>
+                                <div class="stat-label">Routed with warnings</div>
+                            </div>
+                            <div class="stat-card" id="stat-card-unmatched">
+                                <div class="stat-value" id="stat-unmatched">0</div>
+                                <div class="stat-label">Unmatched</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="unmatched-area unmatched-panel hidden" id="unmatched-area">
+                        <div class="unmatched-summary-bar" id="unmatched-callout" aria-live="polite"></div>
+                        <table class="unmatched-table" id="unmatched-table">
                             <thead>
-                                <tr><th>Metric</th><th>Quicken File</th><th>Routed Output</th><th>Status</th></tr>
+                                <tr><th>Date</th><th>Description</th><th>Category</th><th>Amount</th><th>Reason</th></tr>
                             </thead>
-                            <tbody id="recon-tbody"></tbody>
+                            <tbody></tbody>
                         </table>
-                        <div class="recon-errors hidden" id="recon-errors"></div>
-                    </div>
-
-                    <div class="stats-grid hidden" id="stats-grid">
-                        <div class="stat-card">
-                            <div class="stat-value" id="stat-routed">0</div>
-                            <div class="stat-label">Transactions Routed</div>
-                        </div>
-                        <div class="stat-card">
-                            <div class="stat-value" id="stat-unmatched">0</div>
-                            <div class="stat-label">Unmatched</div>
-                        </div>
-                        <div class="stat-card">
-                            <div class="stat-value" id="stat-inflows">$0</div>
-                            <div class="stat-label">RE Inflows</div>
-                        </div>
-                        <div class="stat-card">
-                            <div class="stat-value" id="stat-outflows">$0</div>
-                            <div class="stat-label">RE Outflows</div>
+                        <div class="unmatched-footer">
+                            <button type="button" class="btn btn-sm manage-cta-btn manage-cta-btn-secondary hidden" id="unmatched-workpaper-prior-btn">
+                                Fix via Add new property (remap in Excel)
+                            </button>
+                            <button type="button" class="btn btn-sm manage-cta-btn manage-cta-btn-secondary hidden" id="unmatched-rerun-btn">
+                                Add new category — rerun with new info
+                            </button>
                         </div>
                     </div>
 
-                    <div class="skipped-area hidden" id="skipped-area">
-                        <h3>Skipped Transactions</h3>
+                    <div class="unmatched-area hidden" id="routed-warnings-area">
+                        <h3>Routed with Warnings</h3>
+                        <p class="section-desc">These transactions were routed to the correct sheet but have data quality issues in Quicken that should be fixed.</p>
+                        <table class="unmatched-table" id="routed-warnings-table">
+                            <thead>
+                                <tr><th>Date</th><th>Description</th><th>Amount</th><th>Reason</th></tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+
+                    <details class="skipped-details hidden" id="skipped-details">
+                        <summary class="skipped-summary"><span id="skipped-summary-text">Skipped &amp; internal transfers</span></summary>
                         <p class="section-desc">These transactions were excluded by design (e.g. internal transfers that net to zero). They do not affect routed totals.</p>
                         <table class="unmatched-table" id="skipped-table">
                             <thead>
@@ -189,18 +228,7 @@
                             </thead>
                             <tbody></tbody>
                         </table>
-                    </div>
-
-                    <div class="unmatched-area hidden" id="unmatched-area">
-                        <h3>Unmatched Transactions</h3>
-                        <p class="section-desc">These transactions couldn't be automatically routed. Review and update the mapping file if needed.</p>
-                        <table class="unmatched-table" id="unmatched-table">
-                            <thead>
-                                <tr><th>Date</th><th>Description</th><th>Category</th><th>Amount</th></tr>
-                            </thead>
-                            <tbody></tbody>
-                        </table>
-                    </div>
+                    </details>
 
                     <div class="download-area hidden" id="download-area">
                         <a class="btn btn-primary btn-large" id="download-btn" href="#">
@@ -226,6 +254,6 @@
         </footer>
     </div>
 
-    <script src="/static/app.js?v=3.2"></script>
+    <script src="/static/app.js?v=7.0"></script>
 </body>
 </html>

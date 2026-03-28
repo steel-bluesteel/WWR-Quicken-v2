@@ -7,15 +7,17 @@ import math
 
 
 class Validator:
-    def __init__(self, output_path, answer_key_path=None, quicken_summary=None, router_results=None):
+    def __init__(self, output_path, answer_key_path=None, quicken_summary=None, router_results=None, balances=None):
         self.output_path = output_path
         self.answer_key_path = answer_key_path
         self.quicken_summary = quicken_summary
         self.router_results = router_results  # For Layer 3: sum of routed amounts
+        self.balances = balances              # {account_name: balance} from balances file
         self.results = {
             'layer1_cell_comparison': {'status': 'skipped', 'details': []},
             'layer2_cross_tab': {'status': 'pending', 'details': []},
             'layer3_quicken_totals': {'status': 'pending', 'details': []},
+            'layer4_balance_reconciliation': {'status': 'skipped', 'details': []},
             'overall': 'pending'
         }
 
@@ -25,6 +27,8 @@ class Validator:
         self._layer2_cross_tab()
         if self.quicken_summary or self.router_results:
             self._layer3_quicken_totals()
+        if self.balances and self.quicken_summary:
+            self._layer4_balance_reconciliation()
 
         statuses = [v['status'] for k, v in self.results.items()
                     if isinstance(v, dict) and 'status' in v]
@@ -186,3 +190,38 @@ class Validator:
             'status': 'pass',
             'details': details if details else ['No Quicken summary provided']
         }
+
+    def _layer4_balance_reconciliation(self):
+        """Compare the sum of account balances (from balances file) against the
+        Quicken export's closing balance. A mismatch means the statement balances
+        and the transaction report don't agree — likely missing transactions or
+        a balance entered from a different date."""
+        details = []
+        tolerance = 0.50
+
+        balance_total = sum(self.balances.values())
+        quicken_closing = self.quicken_summary.get('closing_balance', 0)
+
+        details.append(f"Balances file total: ${balance_total:,.2f}")
+        details.append(f"Quicken closing balance: ${quicken_closing:,.2f}")
+
+        diff = abs(balance_total - quicken_closing)
+        if diff <= tolerance:
+            details.append("Balances file and Quicken closing balance match.")
+            self.results['layer4_balance_reconciliation'] = {
+                'status': 'pass',
+                'details': details,
+            }
+        else:
+            details.append(
+                f"MISMATCH: ${diff:,.2f} difference between account balances and "
+                f"Quicken closing balance. This means the individual account "
+                f"statement balances don't add up to what the transaction report "
+                f"expects. Check whether a balance was pulled on a different date "
+                f"or the Quicken export is missing transactions."
+            )
+            self.results['layer4_balance_reconciliation'] = {
+                'status': 'fail',
+                'details': details,
+                'difference': diff,
+            }

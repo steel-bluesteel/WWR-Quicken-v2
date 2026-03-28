@@ -3,8 +3,10 @@ Guardrails Module
 Pre-generation checks for prior workpaper + Quicken + balances flow.
 Every warning includes a plain-English explanation of what to do about it.
 """
-import openpyxl
 import re
+import openpyxl
+
+from wwr_app.engine.workpaper_layout import collect_property_ids_from_column_a
 
 
 def check_all(workpaper_path, mapping, balances, target_month, quicken_summary=None):
@@ -35,21 +37,8 @@ def check_mapping_vs_workpaper(workpaper_path, mapping):
     warnings = []
     wb = openpyxl.load_workbook(workpaper_path)
 
-    template_inflow_pids = set()
-    if 'Inflows' in wb.sheetnames:
-        ws = wb['Inflows']
-        for r in range(5, 60):
-            a_val = str(ws[f'A{r}'].value or '')
-            for pid in re.findall(r'\d{4}', a_val):
-                template_inflow_pids.add(pid)
-
-    template_outflow_pids = set()
-    if 'Outflows' in wb.sheetnames:
-        ws = wb['Outflows']
-        for r in range(5, 60):
-            a_val = str(ws[f'A{r}'].value or '')
-            for pid in re.findall(r'\d{4}', a_val):
-                template_outflow_pids.add(pid)
+    template_inflow_pids = collect_property_ids_from_column_a(wb, 'Inflows')
+    template_outflow_pids = collect_property_ids_from_column_a(wb, 'Outflows')
 
     wb.close()
 

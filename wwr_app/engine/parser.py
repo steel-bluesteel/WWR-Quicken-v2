@@ -112,8 +112,7 @@ class QuickenParser:
             pid_match = re.search(r'\((\d{4})\)', txn['description'])
             txn['property_id'] = pid_match.group(1) if pid_match else None
 
-            if txn['category'] and txn['category'] != 'nan':
-                self.transactions.append(txn)
+            self.transactions.append(txn)
 
     def get_transactions(self):
         return self.transactions

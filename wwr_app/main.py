@@ -16,6 +16,7 @@ from wwr_app.engine.balances import BalanceParser
 from wwr_app.engine.validator import Validator
 from wwr_app.engine.formatter import format_workbook
 from wwr_app.engine import guardrails
+from wwr_app.engine.workpaper_layout import workpaper_property_id_sets
 import pandas as pd
 
 
@@ -90,11 +91,32 @@ def main():
             print(f"Warning: {w['message']}")
 
     print("Routing transactions...")
-    router = TransactionRouter(mapping)
+    wp_pid_sets = workpaper_property_id_sets(str(prior_path))
+    router = TransactionRouter(mapping, workpaper_property_ids=wp_pid_sets)
     router.route_all(transactions)
     results = router.get_results()
 
     print(f"Routed: {results['stats']['total_routed']}, Unmatched: {results['stats']['total_unmatched']}")
+    if results['unmatched']:
+        print("\n  Unmatched transactions:")
+        for u in results['unmatched']:
+            print(f"    {u['date']}  ${u['amount']:>12,.2f}  {u['description']}")
+            if u.get('unmatched_code') == 'workpaper_row_missing' and u.get('workpaper_fix'):
+                f = u['workpaper_fix']
+                print(
+                    f"      Mapping vs prior workpaper: add property {f.get('property_id')} on "
+                    f"{f.get('tab_label')} at Excel row {f.get('excel_row')} "
+                    f"(column A e.g. {f.get('column_a_example')})."
+                )
+            else:
+                print(f"      Reason: {u.get('reason') or 'No routing rule matched'}")
+        print()
+    if results.get('warnings'):
+        print(f"  Routed with warnings ({len(results['warnings'])}):")
+        for w in results['warnings']:
+            print(f"    {w['date']}  ${w['amount']:>12,.2f}  {w['description']}")
+            print(f"      Warning: {w['reason']}")
+        print()
 
     print("Loading Quicken raw data for Data Set tab...")
     quicken_df = pd.read_excel(str(quicken_path), header=None)
@@ -123,6 +145,7 @@ def main():
         answer_key_path=str(resolve_path(args.answer_key)) if args.answer_key else None,
         quicken_summary=summary,
         router_results=results,
+        balances=balances,
     )
     validation = validator.validate_all()
 
