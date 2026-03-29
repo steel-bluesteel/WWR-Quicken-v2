@@ -588,8 +588,9 @@ async def api_mapping_editor_save(payload: dict = Body(...)):
         )
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     dest = UPLOAD_DIR / f"mapping_edited_{ts}.xlsx"
+    changelog = []
     try:
-        write_mapping_editor_state(state["mapping"]["path"], payload, str(dest))
+        changelog = write_mapping_editor_state(state["mapping"]["path"], payload, str(dest)) or []
     except ValueError as e:
         return JSONResponse({"status": "error", "errors": [str(e)]}, status_code=400)
     except Exception as e:
@@ -607,10 +608,11 @@ async def api_mapping_editor_save(payload: dict = Body(...)):
         state["mapping_validation"] = {"valid": False, "error": str(e)}
     if state.get("prior"):
         state = record_prior_mapping_snapshot(
-            state, str(CONFIG_DIR), str(UPLOAD_DIR), app_version=APP_VERSION
+            state, str(CONFIG_DIR), str(UPLOAD_DIR), app_version=APP_VERSION,
+            changelog=changelog,
         )
     save_state(state)
-    return JSONResponse({"status": "ok", "state": state})
+    return JSONResponse({"status": "ok", "state": state, "changelog": changelog})
 
 
 @app.post("/api/snapshots/restore")

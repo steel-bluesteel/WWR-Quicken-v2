@@ -18,12 +18,13 @@ def _snapshot_root(config_dir):
     return root
 
 
-def record_prior_mapping_snapshot(state, config_dir, uploads_dir, app_version=None):
+def record_prior_mapping_snapshot(state, config_dir, uploads_dir, app_version=None, changelog=None):
     """
     After prior + mapping are both present, copy files to snapshots and prepend meta to state['snapshots'].
     Trims to MAX_SNAPSHOTS and removes old snapshot directories.
 
     app_version: generator release (e.g. '2.2') stored on the checkpoint for accurate UI labels.
+    changelog: optional list of human-readable change descriptions from diff_mapping_states().
     """
     prior = state.get('prior')
     mapping = state.get('mapping')
@@ -38,10 +39,12 @@ def record_prior_mapping_snapshot(state, config_dir, uploads_dir, app_version=No
     shutil.copy2(prior['path'], snap_dir / 'prior.xlsx')
     shutil.copy2(mapping['path'], snap_dir / 'mapping.xlsx')
     av = str(app_version).strip() if app_version is not None else None
+    cl = list(changelog) if changelog else []
     meta = {
         'prior_filename': prior.get('filename') or 'prior.xlsx',
         'mapping_filename': mapping.get('filename') or 'mapping.xlsx',
         'app_version': av,
+        'changelog': cl,
     }
     (snap_dir / META_FILE).write_text(json.dumps(meta), encoding='utf-8')
 
@@ -51,6 +54,7 @@ def record_prior_mapping_snapshot(state, config_dir, uploads_dir, app_version=No
         'prior_filename': meta['prior_filename'],
         'mapping_filename': meta['mapping_filename'],
         'app_version': av,
+        'changelog': cl,
     }
     snaps = list(state.get('snapshots') or [])
     snaps.insert(0, entry)
