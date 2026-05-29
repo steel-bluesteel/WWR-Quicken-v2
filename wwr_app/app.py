@@ -70,8 +70,7 @@ def save_audit_log(log_entry):
 @app.get("/index.html", response_class=HTMLResponse)
 async def index(request: Request):
     state = load_state()
-    return templates.TemplateResponse("index.html", {
-        "request": request,
+    return templates.TemplateResponse(request, "index.html", {
         "state": state,
         "wwr_logo_url": WWR_LOGO_URL or "",
         "bluesteel_logo_url": BLUESTEEL_LOGO_URL or "",
