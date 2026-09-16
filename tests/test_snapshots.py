@@ -28,7 +28,6 @@ def test_record_snapshot_stores_app_version_in_state_and_meta(tmp_path):
     meta_path = Path(cfg) / "snapshots" / entry["id"] / "_snapshot_meta.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     assert meta["app_version"] == "2.2"
-    assert meta["prior_filename"] == "prior.xlsx"
     assert meta["mapping_filename"] == "mapping.xlsx"
 
 

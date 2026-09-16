@@ -71,14 +71,11 @@ def read_mapping_editor_state(mapping_path):
 
     ws = wb[INFLOW_SHEET]
     for row_idx, row in enumerate(ws.iter_rows(min_row=INFLOW_START, max_col=6, values_only=True), start=INFLOW_START):
-        prop_ids, excel_row, name, desc_pattern, memo_pattern, notes = row
-        if prop_ids is None and excel_row is None:
-            continue
-        if not prop_ids and not excel_row:
+        prop_ids, _excel_row, name, desc_pattern, memo_pattern, notes = row
+        if not prop_ids:
             continue
         out['inflow_properties'].append({
             'property_ids': str(prop_ids).strip() if prop_ids is not None else '',
-            'excel_row': int(excel_row) if excel_row is not None and str(excel_row).strip() else None,
             'name': str(name or '').strip(),
             'desc_pattern': str(desc_pattern or '').strip(),
             'memo_pattern': str(memo_pattern or '').strip(),
@@ -87,14 +84,11 @@ def read_mapping_editor_state(mapping_path):
 
     ws = wb[OUTFLOW_SHEET]
     for row_idx, row in enumerate(ws.iter_rows(min_row=OUTFLOW_START, max_col=4, values_only=True), start=OUTFLOW_START):
-        prop_ids, excel_row, name, notes = row
-        if prop_ids is None and excel_row is None:
-            continue
-        if not prop_ids and not excel_row:
+        prop_ids, _excel_row, name, notes = row
+        if not prop_ids:
             continue
         out['outflow_properties'].append({
             'property_ids': str(prop_ids).strip() if prop_ids is not None else '',
-            'excel_row': int(excel_row) if excel_row is not None and str(excel_row).strip() else None,
             'name': str(name or '').strip(),
             'notes': str(notes or '').strip(),
         })
@@ -130,11 +124,96 @@ def read_mapping_editor_state(mapping_path):
     return out
 
 
+def diff_mapping_states(old_state, new_state):
+    """Compare two mapping states and return a human-readable changelog (list of strings).
+
+    Each entry describes one change: added, removed, or modified property/rule/account.
+    Returns an empty list if nothing changed.
+    """
+    changes = []
+
+    # --- Inflow properties (keyed by property_ids string) ---
+    old_in = {r.get('property_ids', ''): r for r in (old_state.get('inflow_properties') or []) if r.get('property_ids')}
+    new_in = {r.get('property_ids', ''): r for r in (new_state.get('inflow_properties') or []) if r.get('property_ids')}
+    for pid in sorted(set(old_in) | set(new_in)):
+        if pid not in old_in:
+            name = new_in[pid].get('name', '')
+            changes.append(f"Added inflow property {pid}" + (f" ({name})" if name else ""))
+        elif pid not in new_in:
+            name = old_in[pid].get('name', '')
+            changes.append(f"Removed inflow property {pid}" + (f" ({name})" if name else ""))
+        else:
+            diffs = _dict_field_diffs(old_in[pid], new_in[pid], ['name', 'desc_pattern', 'notes'])
+            if diffs:
+                changes.append(f"Changed inflow property {pid}: {'; '.join(diffs)}")
+
+    # --- Outflow properties ---
+    old_out = {r.get('property_ids', ''): r for r in (old_state.get('outflow_properties') or []) if r.get('property_ids')}
+    new_out = {r.get('property_ids', ''): r for r in (new_state.get('outflow_properties') or []) if r.get('property_ids')}
+    for pid in sorted(set(old_out) | set(new_out)):
+        if pid not in old_out:
+            name = new_out[pid].get('name', '')
+            changes.append(f"Added outflow property {pid}" + (f" ({name})" if name else ""))
+        elif pid not in new_out:
+            name = old_out[pid].get('name', '')
+            changes.append(f"Removed outflow property {pid}" + (f" ({name})" if name else ""))
+        else:
+            diffs = _dict_field_diffs(old_out[pid], new_out[pid], ['name', 'notes'])
+            if diffs:
+                changes.append(f"Changed outflow property {pid}: {'; '.join(diffs)}")
+
+    # --- Category rules (keyed by category string) ---
+    old_cat = {r.get('category', ''): r for r in (old_state.get('category_rules') or []) if r.get('category')}
+    new_cat = {r.get('category', ''): r for r in (new_state.get('category_rules') or []) if r.get('category')}
+    for cat in sorted(set(old_cat) | set(new_cat)):
+        if cat not in old_cat:
+            changes.append(f"Added category rule '{cat}'")
+        elif cat not in new_cat:
+            changes.append(f"Removed category rule '{cat}'")
+        else:
+            diffs = _dict_field_diffs(old_cat[cat], new_cat[cat], ['destination_tab', 'row_label', 'logic'])
+            if diffs:
+                changes.append(f"Changed category rule '{cat}': {'; '.join(diffs)}")
+
+    # --- Account mapping (keyed by account_name) ---
+    old_acct = {r.get('account_name', ''): r for r in (old_state.get('account_mapping') or []) if r.get('account_name')}
+    new_acct = {r.get('account_name', ''): r for r in (new_state.get('account_mapping') or []) if r.get('account_name')}
+    for acct in sorted(set(old_acct) | set(new_acct)):
+        if acct not in old_acct:
+            changes.append(f"Added account '{acct}'")
+        elif acct not in new_acct:
+            changes.append(f"Removed account '{acct}'")
+        else:
+            diffs = _dict_field_diffs(old_acct[acct], new_acct[acct], ['excel_row', 'display_name'])
+            if diffs:
+                changes.append(f"Changed account '{acct}': {'; '.join(diffs)}")
+
+    return changes
+
+
+def _dict_field_diffs(old, new, fields):
+    """Return list of 'field: old_val -> new_val' strings for fields that differ."""
+    diffs = []
+    for f in fields:
+        ov = str(old.get(f) or '').strip()
+        nv = str(new.get(f) or '').strip()
+        if ov != nv:
+            diffs.append(f"{f}: '{ov}' -> '{nv}'" if ov and nv else f"{f}: set to '{nv}'" if nv else f"{f}: cleared")
+    return diffs
+
+
 def write_mapping_editor_state(source_path, data, dest_path):
     """
     Merge data into a copy of source_path, save to dest_path, validate with MappingEngine.
+    Returns a changelog (list of human-readable change descriptions).
     Raises ValueError on validation errors from MappingEngine.
     """
+    # Read old state for changelog diff
+    try:
+        old_state = read_mapping_editor_state(source_path)
+    except Exception:
+        old_state = {}
+
     shutil.copy2(source_path, dest_path)
     wb = openpyxl.load_workbook(dest_path)
 
@@ -146,8 +225,7 @@ def write_mapping_editor_state(source_path, data, dest_path):
         r = INFLOW_START + i
         _apply_row_style(ws, r, inflow_styles)
         ws.cell(r, 1, value=rec.get('property_ids') or None)
-        er = rec.get('excel_row')
-        ws.cell(r, 2, value=int(er) if er is not None else None)
+        ws.cell(r, 2, value=None)  # excel_row column kept for file compat, no longer used
         ws.cell(r, 3, value=rec.get('name') or None)
         ws.cell(r, 4, value=rec.get('desc_pattern') or None)
         ws.cell(r, 5, value=rec.get('memo_pattern') or None)
@@ -166,8 +244,7 @@ def write_mapping_editor_state(source_path, data, dest_path):
         r = OUTFLOW_START + i
         _apply_row_style(ws, r, outflow_styles)
         ws.cell(r, 1, value=rec.get('property_ids') or None)
-        er = rec.get('excel_row')
-        ws.cell(r, 2, value=int(er) if er is not None else None)
+        ws.cell(r, 2, value=None)  # excel_row column kept for file compat, no longer used
         ws.cell(r, 3, value=rec.get('name') or None)
         ws.cell(r, 4, value=rec.get('notes') or None)
 
@@ -210,3 +287,7 @@ def write_mapping_editor_state(source_path, data, dest_path):
         errs = summary.get('errors') or []
         msg = '; '.join(str(e.get('message', e)) for e in errs[:5])
         raise ValueError(msg or 'Mapping validation failed after save')
+
+    # Compute changelog
+    changelog = diff_mapping_states(old_state, data)
+    return changelog

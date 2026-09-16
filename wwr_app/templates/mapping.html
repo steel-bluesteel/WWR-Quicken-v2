@@ -47,10 +47,10 @@
                     </div>
 
                     <div class="mapping-recovery-block">
-                        <h3 class="mapping-subsection-title mapping-recovery-heading">Earlier checkpoints</h3>
-                        <p class="section-desc">When your session had both a <a href="/">current workpaper</a> and a mapping, the app keeps the last five <strong>checkpoints</strong>. Each row is titled <strong>Checkpoint #1</strong> (newest) through <strong>#5</strong> (oldest), with the <strong>App v…</strong> release that was current when that checkpoint was saved. The <strong>two oldest</strong> rows are <strong>Pinned</strong> (retained restore points); newer rows are <strong>Working</strong>. With only one checkpoint, it is <strong>Working</strong> until a second exists. Below the title: date, filenames, <strong>Restore mapping</strong>, and <strong>Download workpaper</strong>.</p>
+                        <h3 class="mapping-subsection-title mapping-recovery-heading">Mapping history</h3>
+                        <p class="section-desc">The last five mapping versions are saved here. Click <strong>Restore</strong> to roll back to an earlier version. Your workpaper is not affected.</p>
                         <ul class="snapshot-list" id="snapshot-list"></ul>
-                        <p class="section-desc muted hidden" id="snapshot-empty">No checkpoints yet. Upload a current workpaper on the Cash Flow page and a category mapping here (or complete Add new property) to create one.</p>
+                        <p class="section-desc muted hidden" id="snapshot-empty">No history yet. Upload a category mapping to create the first version.</p>
                     </div>
                 </section>
 
@@ -65,7 +65,7 @@
                         <span class="hub-section-summary-title">Property &amp; mapping overview</span>
                     </summary>
                     <div class="hub-section-body">
-                        <p class="section-desc">Merged view of workpaper rows, category-mapping targets, and property IDs seen in the current Quicken file (if uploaded). Row mismatches are highlighted.</p>
+                        <p class="section-desc">Merged view of workpaper rows and property IDs seen in the current Quicken file (if uploaded). Mismatches are highlighted.</p>
                         <div class="hub-toolbar">
                             <button type="button" class="btn btn-sm" id="hub-refresh-btn" onclick="loadPropertyHub()">Refresh overview</button>
                             <span class="hub-toolbar-hint hidden" id="hub-status-msg"></span>
@@ -78,9 +78,7 @@
                                     <tr>
                                         <th>PID</th>
                                         <th>Workpaper Inflow</th>
-                                        <th>Map Inflow row</th>
                                         <th>Workpaper Outflow</th>
-                                        <th>Map Outflow row</th>
                                         <th>Quicken</th>
                                         <th>Flags</th>
                                     </tr>

@@ -3,13 +3,13 @@ Transaction Router
 Routes parsed Quicken transactions to the correct Excel destinations.
 
 The router categorizes transactions and assigns them to:
-- Inflows (by property ID → row in Inflows tab)
-- Outflows (by property ID → resolved dynamically by generator)
+- Inflows (by property ID → row resolved dynamically by generator from workpaper)
+- Outflows (by property ID → row resolved dynamically by generator from workpaper)
 - Summary line items (bank interest, taxes, etc.)
 - Unmatched (for human review)
 
-For outflows, the router stores both the mapping row number AND the property ID,
-so the generator can dynamically find the correct row in any template.
+The router stores property IDs; the generator scans the workpaper at generation
+time to find the actual row for each property.
 """
 import re
 
@@ -18,6 +18,10 @@ from wwr_app.engine.workpaper_layout import coerce_property_id
 # Special row markers for non-property outflows
 OUTFLOW_OTHER = 'OTHER'           # "Other:" row
 OUTFLOW_TAX_ESCROW = 'TAX_ESCROW' # "RE Tax accrual" row
+
+# Special row markers for non-property inflows
+INFLOW_OTHER = 'INFLOW_OTHER'         # "Other:" row (tax escrow positive, etc.)
+INFLOW_VAIL_2500 = 'INFLOW_VAIL_2500' # Vail Lizard 2500 row
 
 
 class TransactionRouter:
@@ -69,13 +73,12 @@ class TransactionRouter:
                     return v
         return {}
 
-    def _unmatched_workpaper_row(self, txn, flow_kind, mapping_row):
+    def _unmatched_workpaper_row(self, txn, flow_kind, _mapping_row=None):
         tab_label = 'Inflows' if flow_kind == 'inflow' else 'Outflows'
         pid = txn.get('property_id')
         norm = coerce_property_id(pid) or str(pid or '')
         info = self._mapping_info_for_pid(pid, flow_kind)
         name = (info.get('name') or '').strip()
-        row_disp = mapping_row if mapping_row is not None else info.get('row', '?')
         example = f'{name} ({norm})' if name else f'Description ({norm})'
         cat = txn.get('category', '') or ''
         desc = txn.get('description', '') or ''
@@ -95,7 +98,6 @@ class TransactionRouter:
             'workpaper_fix': {
                 'flow_kind': flow_kind,
                 'tab_label': tab_label,
-                'excel_row': row_disp,
                 'property_id': norm,
                 'property_name': name,
                 'column_a_example': example,
@@ -124,21 +126,19 @@ class TransactionRouter:
                     txn['property_id'] = prop_id
             if prop_id:
                 if amount >= 0:
-                    row = self.mapping.find_inflow_row(prop_id)
-                    if row:
+                    if self.mapping.has_inflow_property(prop_id):
                         if not self._workpaper_has_property(prop_id, 'inflow'):
-                            self._unmatched_workpaper_row(txn, 'inflow', row)
+                            self._unmatched_workpaper_row(txn, 'inflow', None)
                             return
-                        self._add_inflow(row, amount, source_info)
+                        self._add_inflow_by_pid(prop_id, amount, source_info)
                         self._flag_missing_category(txn, 'Routed by property ID but category is missing in Quicken export')
                         return
                 else:
-                    row = self.mapping.find_outflow_row(prop_id)
-                    if row:
+                    if self.mapping.has_outflow_property(prop_id):
                         if not self._workpaper_has_property(prop_id, 'outflow'):
-                            self._unmatched_workpaper_row(txn, 'outflow', row)
+                            self._unmatched_workpaper_row(txn, 'outflow', None)
                             return
-                        self._add_outflow_by_pid(prop_id, row, amount, source_info)
+                        self._add_outflow_by_pid(prop_id, amount, source_info)
                         self._flag_missing_category(txn, 'Routed by property ID but category is missing in Quicken export')
                         return
             # Could not route — send to unmatched
@@ -175,26 +175,24 @@ class TransactionRouter:
         if prop_id and cat in ('Other Inc', 'Other Income (Business)'):
             # Special case: Vail Lizard 2500
             if prop_id == '2500' or (prop_id == '2425' and 'vail' in desc.lower()):
-                # Other Inc for 2500 goes to Inflows row 49
-                self._add_inflow(49, amount, source_info)
+                # Other Inc for 2500 goes to Inflows Vail 2500 special row
+                self._add_inflow_special(INFLOW_VAIL_2500, amount, source_info)
                 return
 
             if amount >= 0:
-                row = self.mapping.find_inflow_row(prop_id)
-                if row:
+                if self.mapping.has_inflow_property(prop_id):
                     if not self._workpaper_has_property(prop_id, 'inflow'):
-                        self._unmatched_workpaper_row(txn, 'inflow', row)
+                        self._unmatched_workpaper_row(txn, 'inflow', None)
                         return
-                    self._add_inflow(row, amount, source_info)
+                    self._add_inflow_by_pid(prop_id, amount, source_info)
                     return
             else:
                 # Negative amount with property ID = contribution (outflow)
-                row = self.mapping.find_outflow_row(prop_id)
-                if row:
+                if self.mapping.has_outflow_property(prop_id):
                     if not self._workpaper_has_property(prop_id, 'outflow'):
-                        self._unmatched_workpaper_row(txn, 'outflow', row)
+                        self._unmatched_workpaper_row(txn, 'outflow', None)
                         return
-                    self._add_outflow_by_pid(prop_id, row, amount, source_info)
+                    self._add_outflow_by_pid(prop_id, amount, source_info)
                     return
 
         # 3. INTEREST INCOME
@@ -233,10 +231,30 @@ class TransactionRouter:
                 return
             if 'tax escrow' in desc.lower():
                 if amount >= 0:
-                    self._add_inflow(48, amount, source_info)  # Inflows "Other:" row
+                    self._add_inflow_special(INFLOW_OTHER, amount, source_info)
                 else:
                     self._add_outflow_special(OUTFLOW_TAX_ESCROW, amount, source_info)
                 return
+            # If the transaction has a property ID, route by property before falling
+            # through to living expenses. This catches contributions categorized as
+            # "Misc." in Quicken (e.g., 1919 Street $2M contribution in April).
+            if prop_id:
+                if amount >= 0:
+                    if self.mapping.has_inflow_property(prop_id):
+                        if not self._workpaper_has_property(prop_id, 'inflow'):
+                            self._unmatched_workpaper_row(txn, 'inflow', None)
+                            return
+                        self._add_inflow_by_pid(prop_id, amount, source_info)
+                        self._flag_missing_category(txn, 'Misc. category with property ID — routed by property, verify categorization in Quicken')
+                        return
+                else:
+                    if self.mapping.has_outflow_property(prop_id):
+                        if not self._workpaper_has_property(prop_id, 'outflow'):
+                            self._unmatched_workpaper_row(txn, 'outflow', None)
+                            return
+                        self._add_outflow_by_pid(prop_id, amount, source_info)
+                        self._flag_missing_category(txn, 'Misc. category with property ID — routed by property, verify categorization in Quicken')
+                        return
             # Everything else in Misc = living expenses / plug line
             self.summary['living_expenses']['amount'] += amount
             self.summary['living_expenses']['sources'].append(source_info)
@@ -244,15 +262,26 @@ class TransactionRouter:
 
         # 6. TAX categories
         if cat == 'Tax:Fed' or cat == 'Tax:State' or cat == 'Tax':
+            # Plain "Tax" with a property ID is likely a contribution mislabeled in
+            # Quicken (e.g., Tshoppes "Contribution" categorized as "Tax").
+            # Route by property and flag it; Tax:Fed and Tax:State are always income taxes.
+            if cat == 'Tax' and prop_id:
+                if self.mapping.has_outflow_property(prop_id):
+                    if not self._workpaper_has_property(prop_id, 'outflow'):
+                        self._unmatched_workpaper_row(txn, 'outflow', None)
+                        return
+                    self._add_outflow_by_pid(prop_id, amount, source_info)
+                    self._flag_missing_category(txn, '"Tax" category with property ID — routed as contribution, verify categorization in Quicken')
+                    return
             self.summary['income_taxes']['amount'] += amount
             self.summary['income_taxes']['sources'].append(source_info)
             return
 
         if cat == 'Tax:Property Tax':
             if 'tax escrow' in desc.lower():
-                # Tax Escrow: inflows to Inflows "Other:" row 48; outflows to Outflows "RE Tax accrual"
+                # Tax Escrow: inflows to Inflows "Other:" row; outflows to Outflows "RE Tax accrual"
                 if amount >= 0:
-                    self._add_inflow(48, amount, source_info)
+                    self._add_inflow_special(INFLOW_OTHER, amount, source_info)
                 else:
                     self._add_outflow_special(OUTFLOW_TAX_ESCROW, amount, source_info)
                 return
@@ -283,20 +312,18 @@ class TransactionRouter:
         # 10. Property ID with unrecognized category
         if prop_id:
             if amount >= 0:
-                row = self.mapping.find_inflow_row(prop_id)
-                if row:
+                if self.mapping.has_inflow_property(prop_id):
                     if not self._workpaper_has_property(prop_id, 'inflow'):
-                        self._unmatched_workpaper_row(txn, 'inflow', row)
+                        self._unmatched_workpaper_row(txn, 'inflow', None)
                         return
-                    self._add_inflow(row, amount, source_info)
+                    self._add_inflow_by_pid(prop_id, amount, source_info)
                     return
             else:
-                row = self.mapping.find_outflow_row(prop_id)
-                if row:
+                if self.mapping.has_outflow_property(prop_id):
                     if not self._workpaper_has_property(prop_id, 'outflow'):
-                        self._unmatched_workpaper_row(txn, 'outflow', row)
+                        self._unmatched_workpaper_row(txn, 'outflow', None)
                         return
-                    self._add_outflow_by_pid(prop_id, row, amount, source_info)
+                    self._add_outflow_by_pid(prop_id, amount, source_info)
                     return
 
         # UNMATCHED
@@ -345,24 +372,34 @@ class TransactionRouter:
             'reason': reason,
         })
 
-    def _add_inflow(self, row, amount, source):
-        if row not in self.inflows:
-            self.inflows[row] = {'amount': 0, 'sources': []}
-        self.inflows[row]['amount'] += amount
-        self.inflows[row]['sources'].append(source)
+    def _add_inflow_by_pid(self, property_id, amount, source):
+        """Add inflow for a property. Uses property_id as key so the generator
+        can resolve the actual workpaper row dynamically."""
+        key = f'PID:{property_id}'
+        if key not in self.inflows:
+            self.inflows[key] = {'amount': 0, 'sources': [], 'property_id': property_id}
+        self.inflows[key]['amount'] += amount
+        self.inflows[key]['sources'].append(source)
 
-    def _add_outflow_by_pid(self, property_id, mapping_row, amount, source):
+    def _add_inflow_special(self, marker, amount, source):
+        """Add inflow for a special row (Other, Vail 2500, etc.)."""
+        if marker not in self.inflows:
+            self.inflows[marker] = {'amount': 0, 'sources': [], 'property_id': None}
+        self.inflows[marker]['amount'] += amount
+        self.inflows[marker]['sources'].append(source)
+
+    def _add_outflow_by_pid(self, property_id, amount, source):
         """Add outflow for a property. Uses property_id as key for generator remapping."""
         key = f'PID:{property_id}'
         if key not in self.outflows:
-            self.outflows[key] = {'amount': 0, 'sources': [], 'property_id': property_id, 'mapping_row': mapping_row}
+            self.outflows[key] = {'amount': 0, 'sources': [], 'property_id': property_id}
         self.outflows[key]['amount'] += amount
         self.outflows[key]['sources'].append(source)
 
     def _add_outflow_special(self, marker, amount, source):
         """Add outflow for a special row (Other, Tax Escrow, etc.)."""
         if marker not in self.outflows:
-            self.outflows[marker] = {'amount': 0, 'sources': [], 'property_id': None, 'mapping_row': None}
+            self.outflows[marker] = {'amount': 0, 'sources': [], 'property_id': None}
         self.outflows[marker]['amount'] += amount
         self.outflows[marker]['sources'].append(source)
 

@@ -25,8 +25,8 @@ class MappingValidationIssue:
 
 class MappingEngine:
     def __init__(self, mapping_path):
-        self.inflow_properties = {}   # property_id -> {row, name}
-        self.outflow_properties = {}  # property_id -> {row, name}
+        self.inflow_properties = {}   # property_id -> {name, desc_pattern, notes}
+        self.outflow_properties = {}  # property_id -> {name, notes}
         self.category_rules = []       # [{category, destination_tab, row, routing_logic}]
         self.account_mapping = {}      # account_name -> {row, display_name}
         self.validation_issues = []    # List of MappingValidationIssue
@@ -40,12 +40,11 @@ class MappingEngine:
         ws = wb['Inflows - Property Mapping']
         for row_idx, row in enumerate(ws.iter_rows(min_row=6, max_col=6, values_only=True), start=6):
             prop_ids, excel_row, name, desc_pattern, memo_pattern, notes = row
-            if not prop_ids or not excel_row:
+            if not prop_ids:
                 continue
             ids = self._parse_property_ids(str(prop_ids))
             for pid in ids:
                 self.inflow_properties[pid] = {
-                    'row': int(excel_row),
                     'name': name or '',
                     'desc_pattern': desc_pattern or '',
                     'notes': notes or '',
@@ -56,12 +55,11 @@ class MappingEngine:
         ws = wb['Outflows - Property Mapping']
         for row_idx, row in enumerate(ws.iter_rows(min_row=6, max_col=4, values_only=True), start=6):
             prop_ids, excel_row, name, notes = row
-            if not prop_ids or not excel_row:
+            if not prop_ids:
                 continue
             ids = self._parse_property_ids(str(prop_ids))
             for pid in ids:
                 self.outflow_properties[pid] = {
-                    'row': int(excel_row),
                     'name': name or '',
                     'notes': notes or '',
                     'source_row': row_idx,
@@ -101,8 +99,7 @@ class MappingEngine:
         """Validate all mapping data at load time. Issues are collected, not raised."""
         issues = []
 
-        # Validate inflow property IDs
-        seen_inflow_rows = {}
+        # Validate inflow property IDs (format only — rows resolved dynamically from workpaper)
         for pid, info in self.inflow_properties.items():
             if not pid.isdigit() and not pid.upper().startswith('SPECIAL'):
                 issues.append(MappingValidationIssue(
@@ -116,25 +113,8 @@ class MappingEngine:
                     f"Property ID '{pid}' should be exactly 4 digits (e.g., '0102'). "
                     "Add leading zeros if needed.",
                     'warning'))
-            row_num = info['row']
-            if row_num < 7 or row_num > 60:
-                issues.append(MappingValidationIssue(
-                    'Inflows - Property Mapping', info['source_row'],
-                    f"Excel row {row_num} for property {pid} seems out of range (expected 7-60). "
-                    "Check the row number in the template.",
-                    'warning'))
-            if row_num in seen_inflow_rows:
-                other_pid = seen_inflow_rows[row_num]
-                if other_pid != pid:
-                    issues.append(MappingValidationIssue(
-                        'Inflows - Property Mapping', info['source_row'],
-                        f"Properties {pid} and {other_pid} both map to the same Inflows row {row_num}. "
-                        "They will be summed together. Confirm this is intentional.",
-                        'warning'))
-            seen_inflow_rows[row_num] = pid
 
         # Validate outflow property IDs
-        seen_outflow_rows = {}
         for pid, info in self.outflow_properties.items():
             if not pid.isdigit() and not pid.upper().startswith('SPECIAL'):
                 issues.append(MappingValidationIssue(
@@ -142,24 +122,8 @@ class MappingEngine:
                     f"Property ID '{pid}' is not a valid 4-digit number. "
                     "Check for typos or extra characters.",
                     'error'))
-            row_num = info['row']
-            if row_num < 7 or row_num > 60:
-                issues.append(MappingValidationIssue(
-                    'Outflows - Property Mapping', info['source_row'],
-                    f"Excel row {row_num} for property {pid} seems out of range (expected 7-60). "
-                    "Check the row number in the template.",
-                    'warning'))
-            if row_num in seen_outflow_rows:
-                other_pid = seen_outflow_rows[row_num]
-                if other_pid != pid:
-                    issues.append(MappingValidationIssue(
-                        'Outflows - Property Mapping', info['source_row'],
-                        f"Properties {pid} and {other_pid} both map to the same Outflows row {row_num}. "
-                        "They will be summed together. Confirm this is intentional.",
-                        'warning'))
-            seen_outflow_rows[row_num] = pid
 
-        # Validate account mapping
+        # Validate account mapping (still uses row numbers for Cash & Liquidity)
         for acct_name, info in self.account_mapping.items():
             row_num = info['row']
             if row_num < 7 or row_num > 14:
@@ -174,13 +138,13 @@ class MappingEngine:
             issues.append(MappingValidationIssue(
                 'Inflows - Property Mapping', None,
                 "No inflow property mappings found. The Inflows tab will be empty. "
-                "Add property IDs and row numbers starting at row 6.",
+                "Add property IDs starting at row 6.",
                 'error'))
         if not self.outflow_properties:
             issues.append(MappingValidationIssue(
                 'Outflows - Property Mapping', None,
                 "No outflow property mappings found. Contributions won't be routed. "
-                "Add property IDs and row numbers starting at row 6.",
+                "Add property IDs starting at row 6.",
                 'warning'))
         if not self.account_mapping:
             issues.append(MappingValidationIssue(
@@ -211,13 +175,23 @@ class MappingEngine:
         parts = re.split(r'[/&,\s]+', id_str)
         return [p.strip() for p in parts if p.strip() and p.strip().isdigit()]
 
+    def has_inflow_property(self, property_id):
+        """Return True if property_id is a known inflow property."""
+        return property_id in self.inflow_properties
+
+    def has_outflow_property(self, property_id):
+        """Return True if property_id is a known outflow property."""
+        return property_id in self.outflow_properties
+
     def find_inflow_row(self, property_id):
-        """Given a property ID, return the Inflows tab row number or None."""
-        return self.inflow_properties.get(property_id, {}).get('row')
+        """DEPRECATED — rows are resolved dynamically from the workpaper.
+        Returns True/False for backward compat with router truthiness checks."""
+        return self.has_inflow_property(property_id)
 
     def find_outflow_row(self, property_id):
-        """Given a property ID, return the Outflows tab row number or None."""
-        return self.outflow_properties.get(property_id, {}).get('row')
+        """DEPRECATED — rows are resolved dynamically from the workpaper.
+        Returns True/False for backward compat with router truthiness checks."""
+        return self.has_outflow_property(property_id)
 
     def get_property_name(self, property_id):
         info = self.inflow_properties.get(property_id) or self.outflow_properties.get(property_id)

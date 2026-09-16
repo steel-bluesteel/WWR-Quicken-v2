@@ -186,9 +186,7 @@ def build_property_hub_data(prior_path, mapping_path, quicken_path=None):
             'workpaper_inflow_label': inf_wp.get('label'),
             'workpaper_outflow_row': out_wp.get('row'),
             'workpaper_outflow_label': out_wp.get('label'),
-            'mapping_inflow_excel_row': inf_info.get('row'),
             'mapping_inflow_name': inf_info.get('name', ''),
-            'mapping_outflow_excel_row': out_info.get('row'),
             'mapping_outflow_name': out_info.get('name', ''),
             'seen_in_quicken': pid in quicken_set,
             'flags': _row_flags(pid, inf_wp, out_wp, inf_info, out_info, quicken_set),
@@ -224,14 +222,8 @@ def _row_flags(pid, inf_wp, out_wp, inf_info, out_info, quicken_set):
             flags.append('quicken_but_missing_workpaper_inflow')
         if not out_wp.get('row'):
             flags.append('quicken_but_missing_workpaper_outflow')
-        if not inf_info.get('row'):
+        if not inf_info:
             flags.append('quicken_but_missing_mapping_inflow')
-        if not out_info.get('row'):
+        if not out_info:
             flags.append('quicken_but_missing_mapping_outflow')
-    if inf_wp.get('row') and inf_info.get('row'):
-        if inf_wp['row'] != inf_info.get('row'):
-            flags.append('inflow_row_mismatch')
-    if out_wp.get('row') and out_info.get('row'):
-        if out_wp['row'] != out_info.get('row'):
-            flags.append('outflow_row_mismatch')
     return flags

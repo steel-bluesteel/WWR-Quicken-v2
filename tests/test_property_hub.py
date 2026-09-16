@@ -127,7 +127,6 @@ def test_router_unmatched_when_mapping_has_pid_not_on_workpaper(tmp_path):
     assert router.unmatched[0].get('reason') == ''
     fix = router.unmatched[0]['workpaper_fix']
     assert fix['property_id'] == '1111'
-    assert fix['excel_row'] == 7
     assert fix.get('property_name') == 'Prop A'
     assert 'Prop A' in fix['column_a_example']
     assert sum(v['amount'] for v in router.inflows.values()) == 0
@@ -194,4 +193,4 @@ def test_router_routes_when_workpaper_matches_mapping(tmp_path):
     router = TransactionRouter(m, workpaper_property_ids=wp_sets)
     router.route_all(txns)
     assert len(router.unmatched) == 0
-    assert router.inflows.get(7, {}).get('amount') == 100
+    assert router.inflows.get('PID:1111', {}).get('amount') == 100

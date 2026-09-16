@@ -549,7 +549,7 @@ function clearPropertyHubPlaceholder() {
     if (!tbody) return;
     tbody.innerHTML = '';
     const tr = document.createElement('tr');
-    tr.innerHTML = '<td colspan="7" class="cell-warn">Upload prior workpaper and category mapping to see this overview.</td>';
+    tr.innerHTML = '<td colspan="5" class="cell-warn">Upload prior workpaper and category mapping to see this overview.</td>';
     tbody.appendChild(tr);
     document.getElementById('hub-validation')?.classList.add('hidden');
     document.getElementById('hub-pid-alert')?.classList.add('hidden');
@@ -571,29 +571,23 @@ async function loadPropertyHub() {
         if (data.status !== 'ok') {
             tbody.innerHTML = '';
             const tr = document.createElement('tr');
-            tr.innerHTML = `<td colspan="7">${escapeHtml((data.errors || ['Error']).join(' '))}</td>`;
+            tr.innerHTML = `<td colspan="5">${escapeHtml((data.errors || ['Error']).join(' '))}</td>`;
             tbody.appendChild(tr);
             return;
         }
         tbody.innerHTML = '';
         (data.properties || []).forEach(p => {
             const tr = document.createElement('tr');
-            const wIn = p.workpaper_inflow_row ? `${p.workpaper_inflow_row}` : '—';
-            const wOut = p.workpaper_outflow_row ? `${p.workpaper_outflow_row}` : '—';
-            const mIn = p.mapping_inflow_excel_row != null ? `${p.mapping_inflow_excel_row}` : '—';
-            const mOut = p.mapping_outflow_excel_row != null ? `${p.mapping_outflow_excel_row}` : '—';
+            const wIn = p.workpaper_inflow_row ? `Row ${p.workpaper_inflow_row}` : '—';
+            const wOut = p.workpaper_outflow_row ? `Row ${p.workpaper_outflow_row}` : '—';
             const winCls = !p.workpaper_inflow_row && p.seen_in_quicken ? 'cell-bad' : '';
             const woutCls = !p.workpaper_outflow_row && p.seen_in_quicken ? 'cell-bad' : '';
-            const minCls = (p.flags || []).includes('inflow_row_mismatch') ? 'cell-warn' : '';
-            const moutCls = (p.flags || []).includes('outflow_row_mismatch') ? 'cell-warn' : '';
             const q = p.seen_in_quicken ? '<span class="cell-ok">Yes</span>' : '—';
             const flags = (p.flags || []).map(f => `<span class="flag-pill">${escapeHtml(flagLabel(f))}</span>`).join(' ') || '—';
             tr.innerHTML = `
                 <td><strong>${escapeHtml(p.property_id)}</strong></td>
                 <td class="${winCls}">${escapeHtml(wIn)}</td>
-                <td class="${minCls}">${escapeHtml(mIn)}</td>
                 <td class="${woutCls}">${escapeHtml(wOut)}</td>
-                <td class="${moutCls}">${escapeHtml(mOut)}</td>
                 <td>${q}</td>
                 <td>${flags}</td>`;
             tbody.appendChild(tr);
@@ -635,7 +629,7 @@ async function loadPropertyHub() {
     } catch (e) {
         tbody.innerHTML = '';
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td colspan="7">${escapeHtml(e.message)}</td>`;
+        tr.innerHTML = `<td colspan="5">${escapeHtml(e.message)}</td>`;
         tbody.appendChild(tr);
     }
 }
@@ -644,10 +638,8 @@ function flagLabel(f) {
     const map = {
         quicken_but_missing_workpaper_inflow: 'Quicken: no Inflow row',
         quicken_but_missing_workpaper_outflow: 'Quicken: no Outflow row',
-        quicken_but_missing_mapping_inflow: 'Quicken: no map Inflow',
-        quicken_but_missing_mapping_outflow: 'Quicken: no map Outflow',
-        inflow_row_mismatch: 'Inflow row ≠ map',
-        outflow_row_mismatch: 'Outflow row ≠ map',
+        quicken_but_missing_mapping_inflow: 'Not in mapping (Inflow)',
+        quicken_but_missing_mapping_outflow: 'Not in mapping (Outflow)',
     };
     return map[f] || f;
 }
@@ -663,24 +655,9 @@ function formatSnapshotDate(iso) {
     }
 }
 
-/** #1 = newest; two oldest checkpoints are Pinned, others Working (same rule as Manage list). */
+/** Simple label: "Version 1" (newest) through "Version N" (oldest). */
 function snapshotCheckpointShortLabel(index, total) {
-    const k = index + 1;
-    const isPinned = total >= 2 && index >= total - 2;
-    const tier = isPinned ? 'Pinned' : 'Working';
-    return `Checkpoint #${k} · ${tier}`;
-}
-
-/** #1 = newest; two oldest rows are Pinned, others Working. App release from checkpoint or fallback. */
-function snapshotCheckpointTitle(snapshot, index, total, fallbackVersion) {
-    const av = (snapshot.app_version && String(snapshot.app_version).trim())
-        || (fallbackVersion && String(fallbackVersion).trim())
-        || '2.2';
-    const k = index + 1;
-    const isPinned = total >= 2 && index >= total - 2;
-    const tier = isPinned ? 'Pinned' : 'Working';
-    const title = `Checkpoint #${k} · App v${av} · ${tier}`;
-    return { title, isWorking: !isPinned };
+    return `Version ${index + 1} of ${total}`;
 }
 
 function renderSnapshotList() {
@@ -695,48 +672,38 @@ function renderSnapshotList() {
     }
     empty.classList.add('hidden');
     const total = snaps.length;
-    const fbVer = appState.version || '';
     snaps.forEach((s, index) => {
         const li = document.createElement('li');
         li.className = 'snapshot-list-item';
-        const verInfo = snapshotCheckpointTitle(s, index, total, fbVer);
-        const verCls = `snapshot-checkpoint-title${verInfo.isWorking ? ' snapshot-tier--working' : ' snapshot-tier--pinned'}`;
         const when = formatSnapshotDate(s.created_at);
-        const mapFn = escapeHtml(s.mapping_filename || 'mapping.xlsx');
-        const priorFn = escapeHtml(s.prior_filename || 'prior.xlsx');
+        const label = `Version ${index + 1}`;
+        const changelog = (s.changelog || []);
+        const changeHtml = changelog.length
+            ? `<ul class="snapshot-changelog">${changelog.map(c => `<li>${escapeHtml(c)}</li>`).join('')}</ul>`
+            : '<span class="snapshot-no-changes">Initial version</span>';
         li.innerHTML = `
             <div class="snapshot-item-body">
-                <div class="${verCls}">${escapeHtml(verInfo.title)}</div>
+                <div class="snapshot-checkpoint-title">${escapeHtml(label)}</div>
                 <div class="snapshot-date">${escapeHtml(when)}</div>
-                <div class="snapshot-files">
-                    <div class="snapshot-file-line"><span class="snapshot-file-label">Mapping</span> <code class="snapshot-file-code">${mapFn}</code></div>
-                    <div class="snapshot-file-line"><span class="snapshot-file-label">Workpaper</span> <code class="snapshot-file-code">${priorFn}</code></div>
-                </div>
+                ${changeHtml}
             </div>`;
         const actions = document.createElement('div');
         actions.className = 'snapshot-actions';
-        const btnMap = document.createElement('button');
-        btnMap.type = 'button';
-        btnMap.className = 'btn btn-sm btn-primary snapshot-action-btn';
-        btnMap.textContent = 'Restore mapping';
-        btnMap.onclick = () => restoreSnapshot(s.id);
-        const dlWp = document.createElement('a');
-        dlWp.className = 'btn btn-sm btn-snapshot-secondary snapshot-action-btn';
-        dlWp.textContent = 'Download workpaper';
-        dlWp.href = `/api/snapshots/${encodeURIComponent(s.id)}/download-workpaper`;
-        dlWp.setAttribute('download', '');
-        actions.appendChild(btnMap);
-        actions.appendChild(dlWp);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-sm btn-primary snapshot-action-btn';
+        btn.textContent = 'Restore';
+        btn.onclick = () => restoreSnapshot(s.id);
+        actions.appendChild(btn);
         li.appendChild(actions);
         ul.appendChild(li);
     });
 }
 
 async function restoreSnapshot(snapshotId) {
-    if (!confirm('Replace the active category mapping in this session with this checkpoint’s mapping file? Your current workpaper will not change.')) return;
+    if (!confirm('Restore this mapping version? Your current workpaper will not change.')) return;
     const fd = new FormData();
     fd.append('snapshot_id', snapshotId);
-    fd.append('scope', 'mapping');
     try {
         const res = await fetch('/api/snapshots/restore', { method: 'POST', body: fd });
         const data = await res.json();

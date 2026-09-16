@@ -35,13 +35,12 @@ from wwr_app.engine.property_hub import build_property_hub_data, check_property_
 from wwr_app.engine.mapping_editor import read_mapping_editor_state, write_mapping_editor_state
 from wwr_app.engine.workpaper_layout import workpaper_property_id_sets
 from wwr_app.engine.snapshots import (
-    record_prior_mapping_snapshot,
-    restore_prior_mapping_snapshot,
-    resolve_snapshot_prior_download,
+    record_mapping_snapshot,
+    restore_mapping_snapshot,
     clear_all_snapshots,
 )
 
-APP_VERSION = "2.2"
+APP_VERSION = "3.0"
 
 app = FastAPI(title="WWR Cash Flow Generator")
 
@@ -185,7 +184,7 @@ async def upload_file(file_type: str, file: UploadFile = File(...)):
             state["mapping_validation"] = {"valid": False, "error": str(e)}
 
     if file_type in ("prior", "mapping") and state.get("prior") and state.get("mapping"):
-        state = record_prior_mapping_snapshot(
+        state = record_mapping_snapshot(
             state, str(CONFIG_DIR), str(UPLOAD_DIR), app_version=APP_VERSION
         )
 
@@ -415,7 +414,7 @@ async def prepare_add_property_repair(property_id: str = Form(...)):
         state["mapping_validation"] = {"valid": False, "error": str(e)}
 
     if state.get("prior"):
-        state = record_prior_mapping_snapshot(
+        state = record_mapping_snapshot(
             state, str(CONFIG_DIR), str(UPLOAD_DIR), app_version=APP_VERSION
         )
     save_state(state)
@@ -478,7 +477,7 @@ async def add_property(property_id: str = Form(...), property_name: str = Form(.
     except Exception as e:
         state["mapping_validation"] = {"valid": False, "error": str(e)}
 
-    state = record_prior_mapping_snapshot(
+    state = record_mapping_snapshot(
         state, str(CONFIG_DIR), str(UPLOAD_DIR), app_version=APP_VERSION
     )
     # So "Use latest output" on the main page targets this new workpaper, not an older Generate report.
@@ -588,8 +587,9 @@ async def api_mapping_editor_save(payload: dict = Body(...)):
         )
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     dest = UPLOAD_DIR / f"mapping_edited_{ts}.xlsx"
+    changelog = []
     try:
-        write_mapping_editor_state(state["mapping"]["path"], payload, str(dest))
+        changelog = write_mapping_editor_state(state["mapping"]["path"], payload, str(dest)) or []
     except ValueError as e:
         return JSONResponse({"status": "error", "errors": [str(e)]}, status_code=400)
     except Exception as e:
@@ -606,56 +606,35 @@ async def api_mapping_editor_save(payload: dict = Body(...)):
     except Exception as e:
         state["mapping_validation"] = {"valid": False, "error": str(e)}
     if state.get("prior"):
-        state = record_prior_mapping_snapshot(
-            state, str(CONFIG_DIR), str(UPLOAD_DIR), app_version=APP_VERSION
+        state = record_mapping_snapshot(
+            state, str(CONFIG_DIR), str(UPLOAD_DIR), app_version=APP_VERSION,
+            changelog=changelog,
         )
     save_state(state)
-    return JSONResponse({"status": "ok", "state": state})
+    return JSONResponse({"status": "ok", "state": state, "changelog": changelog})
 
 
 @app.post("/api/snapshots/restore")
 async def api_snapshots_restore(
     snapshot_id: str = Form(...),
-    scope: str = Form("mapping"),
 ):
-    """scope: mapping | workpaper | both — which snapshot files to restore into this session."""
+    """Restore a mapping snapshot into this session."""
     state = load_state()
-    sc = (scope or "mapping").strip().lower()
-    if sc not in ("mapping", "workpaper", "both"):
-        sc = "mapping"
     try:
-        state = restore_prior_mapping_snapshot(
+        state = restore_mapping_snapshot(
             snapshot_id,
             state,
             str(CONFIG_DIR),
             str(UPLOAD_DIR),
-            scope=sc,
         )
     except FileNotFoundError:
         return JSONResponse({"status": "error", "errors": ["Snapshot not found."]}, status_code=404)
-    if state.get("prior") and state.get("mapping"):
-        state = record_prior_mapping_snapshot(
+    if state.get("mapping"):
+        state = record_mapping_snapshot(
             state, str(CONFIG_DIR), str(UPLOAD_DIR), app_version=APP_VERSION
         )
     save_state(state)
     return JSONResponse({"status": "ok", "state": state})
-
-
-@app.get("/api/snapshots/{snapshot_id}/download-workpaper")
-async def download_snapshot_workpaper(snapshot_id: str):
-    """Download the workpaper (prior) file from a checkpoint without changing session state."""
-    try:
-        path, filename = resolve_snapshot_prior_download(str(CONFIG_DIR), snapshot_id)
-    except FileNotFoundError:
-        return JSONResponse({"error": "Not found"}, status_code=404)
-    allowed_dir = (Path(CONFIG_DIR) / "snapshots" / snapshot_id.strip()).resolve()
-    if path.parent != allowed_dir or path.name != "prior.xlsx":
-        return JSONResponse({"error": "Not found"}, status_code=404)
-    return FileResponse(
-        str(path),
-        filename=filename,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    )
 
 
 @app.post("/api/use-last-output-as-prior")
@@ -705,7 +684,7 @@ async def use_last_output_as_prior():
         "uploaded_at": datetime.now().isoformat(),
     }
     if state.get("mapping"):
-        state = record_prior_mapping_snapshot(
+        state = record_mapping_snapshot(
             state, str(CONFIG_DIR), str(UPLOAD_DIR), app_version=APP_VERSION
         )
     save_state(state)

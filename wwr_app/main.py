@@ -105,7 +105,7 @@ def main():
                 f = u['workpaper_fix']
                 print(
                     f"      Mapping vs prior workpaper: add property {f.get('property_id')} on "
-                    f"{f.get('tab_label')} at Excel row {f.get('excel_row')} "
+                    f"{f.get('tab_label')} "
                     f"(column A e.g. {f.get('column_a_example')})."
                 )
             else:

@@ -50,8 +50,7 @@ def check_mapping_vs_workpaper(workpaper_path, mapping):
             warnings.append({
                 'level': 'warning',
                 'message': f"Property {pid} ({name}) is in the Inflows mapping but not found in the workpaper.",
-                'action': f"Add property {pid} ({name}) to the Inflows tab, or update the mapping file. "
-                          f"Data will be written to row {info['row']} regardless.",
+                'action': f"Add property {pid} ({name}) to the Inflows tab, or update the mapping file.",
             })
 
     for pid, info in mapping.outflow_properties.items():

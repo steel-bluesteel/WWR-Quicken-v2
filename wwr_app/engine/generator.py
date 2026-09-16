@@ -125,6 +125,8 @@ class ReportGenerator:
         self._update_headers()
 
     def _populate_inflows(self, inflows, col):
+        from wwr_app.engine.router import INFLOW_OTHER, INFLOW_VAIL_2500
+
         ws = self.wb['Inflows']
         rmap = self._inflow_row_map
 
@@ -136,12 +138,22 @@ class ReportGenerator:
         other_row = rmap.get('other_row')
         vail_row = rmap.get('vail_2500_row')
 
-        for row_num, data in inflows.items():
-            actual_row = row_num
-            if row_num == 48 and other_row:
+        for key, data in inflows.items():
+            actual_row = None
+
+            if key == INFLOW_OTHER:
                 actual_row = other_row
-            elif row_num == 49 and vail_row:
+            elif key == INFLOW_VAIL_2500:
                 actual_row = vail_row
+            elif key.startswith('PID:'):
+                # Resolve property ID to actual workpaper row via dynamic scan
+                pid = data.get('property_id')
+                if pid and pid in rmap['properties']:
+                    actual_row = rmap['properties'][pid]
+
+            if actual_row is None:
+                continue
+
             cell = ws[f'{col}{actual_row}']
             cell.value = data['amount']
             if data['sources']:
@@ -189,8 +201,6 @@ class ReportGenerator:
                 pid = data.get('property_id')
                 if pid and pid in rmap['properties']:
                     actual_row = rmap['properties'][pid]
-                else:
-                    actual_row = data.get('mapping_row')
 
             if actual_row is None:
                 continue
